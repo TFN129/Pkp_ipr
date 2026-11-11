@@ -4,35 +4,81 @@
 <head>
     <meta charset="UTF-8">
     <title>{% block title %}ПКП ИПР ТСО{% endblock %}</title>
+    <!-- Подключаем иконки Bootstrap -->
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap-icons@1.11.1/font/bootstrap-icons.css">
     <link rel="stylesheet" href="{% static 'css/app.css' %}">
 </head>
 <body>
 <div class="layout">
     <aside class="sidebar">
-        <div class="brand">ПКП ИПР ТСО</div>
+        <div class="brand">
+            <i class="bi bi-file-earmark-bar-graph"></i> ПКП ИПР ТСО
+        </div>
+        
         <nav class="menu">
-            <a href="/" class="menu-item {% if request.path == '/' %}active{% endif %}">Главная</a>
+            <!-- Блок 1: РАБОТА (теперь наверху) -->
+            <div class="menu-group collapsible" onclick="toggleMenu('work-menu', this)">
+                <span><i class="bi bi-briefcase"></i> Работа</span> 
+                <i class="bi bi-chevron-down arrow"></i>
+            </div>
+            <div id="work-menu" class="menu-items" style="display: block;">
+                <a href="/ipr/" class="menu-item sub {% if request.path|slice:':5' == '/ipr/' %}active{% endif %}">
+                    <i class="bi bi-list-check"></i> Версии ИПР
+                </a>
+                <a href="#" class="menu-item sub disabled">
+                    <i class="bi bi-shield-check"></i> Проверки (скоро)
+                </a>
+            </div>
 
-            <div class="menu-group">Справочники</div>
-            <a href="/tso/" class="menu-item sub {% if request.path == '/tso/' %}active{% endif %}">ТСО</a>
-            <a href="/subjects/" class="menu-item sub {% if request.path == '/subjects/' %}active{% endif %}">Субъекты РФ</a>
-            <a href="/admin/core/status/" class="menu-item sub">Статусы</a>
-            <a href="/admin/core/regform/" class="menu-item sub">Регламентные формы</a>
-            <a href="/admin/core/hierarchynode/" class="menu-item sub">Иерархия ИПР</a>
+            <!-- Блок 2: СПРАВОЧНИКИ (внизу) -->
+            <div class="menu-group collapsible" onclick="toggleMenu('dict-menu', this)">
+                <span><i class="bi bi-book"></i> Справочники</span> 
+                <i class="bi bi-chevron-down arrow"></i>
+            </div>
+            <div id="dict-menu" class="menu-items" style="display: block;">
+                <a href="/tso/" class="menu-item sub {% if request.path == '/tso/' %}active{% endif %}">
+                    <i class="bi bi-building"></i> ТСО
+                </a>
+                <a href="/subjects/" class="menu-item sub {% if request.path == '/subjects/' %}active{% endif %}">
+                    <i class="bi bi-geo-alt"></i> Субъекты РФ
+                </a>
+                <a href="/admin/core/regform/" class="menu-item sub">
+                    <i class="bi bi-file-earmark-ruled"></i> Регламентные формы
+                </a>
+                <a href="/admin/core/hierarchynode/" class="menu-item sub">
+                    <i class="bi bi-diagram-3"></i> Иерархия МЭ
+                </a>
+            </div>
 
-            <div class="menu-group">Работа</div>
-            
-            <a href="/ipr/" class="menu-item sub {% if request.path|slice:':5' == '/ipr/' %}active{% endif %}">Версии ИПР</a>
-            <a href="#" class="menu-item sub disabled">Проверки (скоро)</a>
-
+            <!-- Футер -->
             <div class="menu-footer">
-                <a href="/admin/" class="menu-item sub">Админ-панель</a>
+                <a href="/admin/" class="menu-item sub">
+                    <i class="bi bi-gear"></i> Админ-панель
+                </a>
             </div>
         </nav>
     </aside>
+    
     <main class="content">
         {% block content %}{% endblock %}
     </main>
 </div>
+
+<script>
+    // Логика сворачивания меню
+    function toggleMenu(id, headerElement) {
+        const el = document.getElementById(id);
+        const arrow = headerElement.querySelector('.arrow');
+        if (el.style.display === "none") {
+            el.style.display = "block";
+            arrow.classList.remove('bi-chevron-right');
+            arrow.classList.add('bi-chevron-down');
+        } else {
+            el.style.display = "none";
+            arrow.classList.remove('bi-chevron-down');
+            arrow.classList.add('bi-chevron-right');
+        }
+    }
+</script>
 </body>
 </html>

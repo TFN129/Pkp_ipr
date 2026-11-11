@@ -1,0 +1,1817 @@
+﻿
+
+===== \manage.py =====
+#!/usr/bin/env python
+"""Django's command-line utility for administrative tasks."""
+import os
+import sys
+
+
+def main():
+    """Run administrative tasks."""
+    os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'pkp_ipr.settings')
+    try:
+        from django.core.management import execute_from_command_line
+    except ImportError as exc:
+        raise ImportError(
+            "Couldn't import Django. Are you sure it's installed and "
+            "available on your PYTHONPATH environment variable? Did you "
+            "forget to activate a virtual environment?"
+        ) from exc
+    execute_from_command_line(sys.argv)
+
+
+if __name__ == '__main__':
+    main()
+
+
+
+===== \README.md =====
+# Pkp_ipr
+Pkp_ipr
+
+
+
+===== \run.bat =====
+@echo off
+cd /d "%~dp0"
+call venv\Scripts\activate.bat
+echo ========================================
+echo   РџРљРџ РРџР  РўРЎРћ - Р·Р°РїСѓСЃРє СЃРµСЂРІРµСЂР°
+echo ========================================
+echo.
+echo Р‘СЂР°СѓР·РµСЂ РѕС‚РєСЂРѕРµС‚СЃСЏ С‡РµСЂРµР· 3 СЃРµРєСѓРЅРґС‹.
+echo Р•СЃР»Рё РЅРµ РѕС‚РєСЂС‹Р»СЃСЏ - РѕС‚РєСЂРѕР№С‚Рµ РІСЂСѓС‡РЅСѓСЋ:
+echo   http://127.0.0.1:8000
+echo.
+echo Р”Р»СЏ РѕСЃС‚Р°РЅРѕРІРєРё: Ctrl+C РёР»Рё Р·Р°РєСЂРѕР№С‚Рµ РѕРєРЅРѕ.
+echo.
+start /MIN cmd /C "timeout /t 3 >nul & start http://127.0.0.1:8000"
+python manage.py runserver
+pause
+
+
+===== \core\admin.py =====
+from django.contrib import admin
+
+from .models import (
+    TSO, SubjectRF, Status, RegForm, HierarchyNode,
+    IPRVersion, Project, ProjectVersion,
+)
+
+
+@admin.register(TSO)
+class TSOAdmin(admin.ModelAdmin):
+    list_display = ('short_name', 'full_name', 'abbreviation')
+    search_fields = ('short_name', 'full_name', 'abbreviation')
+
+
+@admin.register(SubjectRF)
+class SubjectRFAdmin(admin.ModelAdmin):
+    list_display = ('code', 'name')
+    search_fields = ('name',)
+
+
+@admin.register(Status)
+class StatusAdmin(admin.ModelAdmin):
+    list_display = ('entity_type', 'code', 'name')
+    list_filter = ('entity_type',)
+
+
+@admin.register(RegForm)
+class RegFormAdmin(admin.ModelAdmin):
+    list_display = (
+        'doc_type', 'form_number', 'sheet_name', 'name',
+        'by_project', 'by_year', 'contains_all_projects',
+    )
+    list_filter = ('doc_type', 'by_project', 'by_year', 'contains_all_projects')
+
+
+@admin.register(HierarchyNode)
+class HierarchyNodeAdmin(admin.ModelAdmin):
+    list_display = (
+        'code', 'name', 'parent', 'level',
+        'project_assign_level', 'order',
+    )
+    list_filter = ('level', 'project_assign_level')
+    search_fields = ('code', 'name')
+    ordering = ['order', 'code']
+
+
+@admin.register(IPRVersion)
+class IPRVersionAdmin(admin.ModelAdmin):
+    list_display = (
+        'code', 'tso', 'subject_rf', 'year_disclosure',
+        'version_number', 'is_approved', 'status',
+    )
+    list_filter = ('is_approved', 'year_disclosure', 'status', 'tso')
+    search_fields = ('code', 'tso__short_name', 'subject_rf__name')
+    readonly_fields = ('code', 'version_number', 'created_at', 'updated_at')
+    ordering = ('-year_disclosure', '-version_number')
+
+
+@admin.register(Project)
+class ProjectAdmin(admin.ModelAdmin):
+    list_display = ('project_code', 'tso', 'created_at')
+    list_filter = ('tso',)
+    search_fields = ('project_code',)
+
+
+@admin.register(ProjectVersion)
+class ProjectVersionAdmin(admin.ModelAdmin):
+    list_display = (
+        'code', 'name', 'ipr_version',
+        'hierarchy_code', 'hierarchy_node',
+        'stage', 'year_start', 'year_end',
+    )
+    list_filter = ('stage', 'ipr_version', 'hierarchy_node')
+    search_fields = ('code', 'name', 'project__project_code', 'hierarchy_code')
+    readonly_fields = ('code', 'version_number', 'created_at', 'updated_at')
+
+
+===== \core\apps.py =====
+from django.apps import AppConfig
+
+
+class CoreConfig(AppConfig):
+    name = 'core'
+
+
+
+===== \core\forms.py =====
+from django import forms
+from .models import IPRVersion, ProjectVersion
+
+
+class IPRVersionForm(forms.ModelForm):
+
+    class Meta:
+        model = IPRVersion
+        fields = [
+            'tso', 'subject_rf',
+            'year_start', 'year_end', 'year_disclosure',
+            'is_approved',
+            'order_number', 'order_date',
+            'comparison_approved', 'comparison_previous',
+            'publication_date', 'planned_check_date', 'actual_check_date',
+            'note',
+        ]
+        widgets = {
+            'order_date': forms.DateInput(attrs={'type': 'date'}),
+            'publication_date': forms.DateInput(attrs={'type': 'date'}),
+            'planned_check_date': forms.DateInput(attrs={'type': 'date'}),
+            'actual_check_date': forms.DateInput(attrs={'type': 'date'}),
+            'note': forms.Textarea(attrs={'rows': 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = kwargs.get('instance')
+
+        self.fields['comparison_approved'].queryset = IPRVersion.objects.filter(is_approved=True)
+        self.fields['comparison_approved'].empty_label = "вЂ” РЅРµ РІС‹Р±СЂР°РЅРѕ вЂ”"
+
+        previous_qs = IPRVersion.objects.all()
+        if instance and instance.pk:
+            previous_qs = previous_qs.exclude(pk=instance.pk)
+        self.fields['comparison_previous'].queryset = previous_qs
+        self.fields['comparison_previous'].empty_label = "вЂ” РЅРµ РІС‹Р±СЂР°РЅРѕ вЂ”"
+
+    def clean(self):
+        cleaned = super().clean()
+        ys = cleaned.get('year_start')
+        ye = cleaned.get('year_end')
+        is_approved = cleaned.get('is_approved')
+        on = cleaned.get('order_number')
+        od = cleaned.get('order_date')
+
+        if ys and ye and ye <= ys:
+            raise forms.ValidationError("Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ РіРѕРґР° РЅР°С‡Р°Р»Р°")
+        if is_approved and (not on or not od):
+            raise forms.ValidationError(
+                "Р•СЃР»Рё СЃС‚РѕРёС‚ С„Р»Р°Рі В«РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ РІРµСЂСЃРёСЏВ», РЅСѓР¶РЅРѕ Р·Р°РїРѕР»РЅРёС‚СЊ В«РќРѕРјРµСЂ РїСЂРёРєР°Р·Р°В» Рё В«Р”Р°С‚Р° РїСЂРёРєР°Р·Р°В»"
+            )
+        return cleaned
+
+
+class ProjectVersionForm(forms.ModelForm):
+    """Р¤РѕСЂРјР° СЃРѕР·РґР°РЅРёСЏ/СЂРµРґР°РєС‚РёСЂРѕРІР°РЅРёСЏ РІРµСЂСЃРёРё РїСЂРѕРµРєС‚Р°."""
+    project_code = forms.CharField(
+        max_length=100,
+        label="РРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ РїСЂРѕРµРєС‚Р° РѕС‚ РўРЎРћ",
+        help_text="РќР°РїСЂРёРјРµСЂ, E_726372",
+    )
+
+    class Meta:
+        model = ProjectVersion
+        fields = [
+            'name',
+            'hierarchy_code',
+            'stage',
+            'year_start', 'year_end',
+        ]
+        widgets = {
+            'hierarchy_code': forms.TextInput(attrs={
+                'placeholder': 'РќР°РїСЂРёРјРµСЂ, 1.1.1.3',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = kwargs.get('instance')
+        if instance and instance.pk:
+            self.fields['project_code'].initial = instance.project.project_code
+
+    def clean(self):
+        cleaned = super().clean()
+        ys = cleaned.get('year_start')
+        ye = cleaned.get('year_end')
+        if ys and ye and ye <= ys:
+            raise forms.ValidationError("Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ РґРѕР»Р¶РµРЅ Р±С‹С‚СЊ Р±РѕР»СЊС€Рµ РіРѕРґР° РЅР°С‡Р°Р»Р°")
+        return cleaned
+
+
+===== \core\models.py =====
+from django.db import models
+
+
+class TSO(models.Model):
+    short_name = models.CharField(max_length=50, verbose_name="РљСЂР°С‚РєРѕРµ РЅР°РёРјРµРЅРѕРІР°РЅРёРµ")
+    full_name = models.CharField(max_length=250, verbose_name="РџРѕР»РЅРѕРµ РЅР°РёРјРµРЅРѕРІР°РЅРёРµ")
+    abbreviation = models.CharField(max_length=3, unique=True, verbose_name="РђР±Р±СЂРµРІРёР°С‚СѓСЂР° РґР»СЏ РєРѕРґР° РРџР ")
+    egru = models.CharField(max_length=20, blank=True, verbose_name="Р•Р“Р Рќ")
+    contact_person = models.CharField(max_length=150, blank=True, verbose_name="РљРѕРЅС‚Р°РєС‚РЅРѕРµ Р»РёС†Рѕ")
+    phone = models.CharField(max_length=30, blank=True, verbose_name="РўРµР»РµС„РѕРЅ")
+    email = models.CharField(max_length=50, blank=True, verbose_name="E-mail")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "РўРЎРћ"
+        verbose_name_plural = "РўРЎРћ"
+        ordering = ['short_name']
+
+    def __str__(self):
+        return self.short_name
+
+
+class SubjectRF(models.Model):
+    code = models.IntegerField(unique=True, verbose_name="РљРѕРґ СЃСѓР±СЉРµРєС‚Р°")
+    name = models.CharField(max_length=150, verbose_name="РќР°РёРјРµРЅРѕРІР°РЅРёРµ")
+
+    class Meta:
+        verbose_name = "РЎСѓР±СЉРµРєС‚ Р Р¤"
+        verbose_name_plural = "РЎСѓР±СЉРµРєС‚С‹ Р Р¤"
+        ordering = ['code']
+
+    def __str__(self):
+        return f"{self.code:02d} вЂ” {self.name}"
+
+
+class Status(models.Model):
+    entity_type = models.CharField(max_length=30, verbose_name="РўРёРї РѕР±СЉРµРєС‚Р°")
+    code = models.CharField(max_length=2, verbose_name="РљРѕРґ")
+    name = models.CharField(max_length=50, verbose_name="РќР°РёРјРµРЅРѕРІР°РЅРёРµ")
+
+    class Meta:
+        verbose_name = "РЎС‚Р°С‚СѓСЃ"
+        verbose_name_plural = "РЎС‚Р°С‚СѓСЃС‹"
+        ordering = ['entity_type', 'code']
+        unique_together = ['entity_type', 'code']
+
+    def __str__(self):
+        return f"{self.entity_type}: {self.name}"
+
+
+class RegForm(models.Model):
+    DOC_TYPES = [('form', 'Р РµРіР»Р°РјРµРЅС‚РЅР°СЏ С„РѕСЂРјР°'), ('passport', 'РџР°СЃРїРѕСЂС‚')]
+    doc_type = models.CharField(max_length=10, choices=DOC_TYPES, verbose_name="РўРёРї")
+    form_number = models.CharField(max_length=2, blank=True, verbose_name="РќРѕРјРµСЂ С„РѕСЂРјС‹")
+    sheet_name = models.CharField(max_length=50, blank=True, verbose_name="РќР°Р·РІР°РЅРёРµ Р»РёСЃС‚Р° (РґР»СЏ РїР°СЃРїРѕСЂС‚Р°)")
+    name = models.CharField(max_length=250, verbose_name="РќР°Р·РІР°РЅРёРµ")
+    by_project = models.BooleanField(default=False, verbose_name="Р Р°СЃРєСЂС‹РІР°РµС‚СЃСЏ РїРѕ РїСЂРѕРµРєС‚Р°Рј")
+    by_year = models.BooleanField(default=False, verbose_name="Р Р°СЃРєСЂС‹РІР°РµС‚СЃСЏ РїРѕ РіРѕРґР°Рј")
+    contains_all_projects = models.BooleanField(
+        default=True,
+        verbose_name="РЎРѕРґРµСЂР¶РёС‚ РІСЃРµ РїСЂРѕРµРєС‚С‹ РРџР "
+    )
+
+    class Meta:
+        verbose_name = "Р РµРіР»Р°РјРµРЅС‚РЅР°СЏ С„РѕСЂРјР°"
+        verbose_name_plural = "Р РµРіР»Р°РјРµРЅС‚РЅС‹Рµ С„РѕСЂРјС‹"
+        ordering = ['doc_type', 'form_number', 'sheet_name']
+
+    def __str__(self):
+        if self.doc_type == 'form':
+            return f"Р¤РѕСЂРјР° {self.form_number}: {self.name[:60]}"
+        return f"РџР°СЃРїРѕСЂС‚, Р»РёСЃС‚ В«{self.sheet_name}В»"
+
+
+class HierarchyNode(models.Model):
+    code = models.CharField(max_length=20, unique=True, verbose_name="РќРѕРјРµСЂ РіСЂСѓРїРїС‹")
+    name = models.CharField(max_length=500, verbose_name="РќР°РёРјРµРЅРѕРІР°РЅРёРµ")
+    parent = models.ForeignKey(
+        'self', on_delete=models.CASCADE,
+        null=True, blank=True, related_name='children',
+        verbose_name="Р РѕРґРёС‚РµР»СЊСЃРєРёР№ СѓР·РµР»",
+    )
+    level = models.IntegerField(default=0, verbose_name="РЈСЂРѕРІРµРЅСЊ РёРµСЂР°СЂС…РёРё (1,2,3,4)")
+    project_assign_level = models.IntegerField(
+        default=0,
+        verbose_name="РЈСЂРѕРІРµРЅСЊ РїСЂРёСЃРІРѕРµРЅРёСЏ РїСЂРѕРµРєС‚РѕРІ",
+        help_text="0 вЂ” СЃСѓРјРјРёСЂСѓСЋС‰РёР№, 1 вЂ” РіСЂСѓРїРїРёСЂРѕРІРѕС‡РЅС‹Р№, 2 вЂ” РјРѕР¶РЅРѕ РїСЂРёСЃРІРѕРёС‚СЊ РїСЂРѕРµРєС‚, 3 вЂ” СЃСѓРјРјР° Р±РµР· РїСЂРѕРµРєС‚РѕРІ",
+    )
+    order = models.IntegerField(default=0, verbose_name="РџРѕСЂСЏРґРѕРє СЃРѕСЂС‚РёСЂРѕРІРєРё")
+
+    class Meta:
+        verbose_name = "РЈР·РµР» РёРµСЂР°СЂС…РёРё РРџР "
+        verbose_name_plural = "РРµСЂР°СЂС…РёСЏ РРџР "
+        ordering = ['order', 'code']
+
+    def __str__(self):
+        return f"{self.code} вЂ” {self.name[:80]}"
+
+    @property
+    def allows_projects(self):
+        return self.project_assign_level == 2
+
+
+class IPRVersion(models.Model):
+    code = models.CharField(max_length=100, unique=True, blank=True, verbose_name="РљРѕРґ РРџР ")
+    tso = models.ForeignKey(TSO, on_delete=models.PROTECT, verbose_name="РўРЎРћ")
+    subject_rf = models.ForeignKey(SubjectRF, on_delete=models.PROTECT, verbose_name="РЎСѓР±СЉРµРєС‚ Р Р¤")
+    year_start = models.IntegerField(verbose_name="Р“РѕРґ РЅР°С‡Р°Р»Р°")
+    year_end = models.IntegerField(verbose_name="Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ")
+    year_disclosure = models.IntegerField(verbose_name="Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ")
+    version_number = models.IntegerField(default=0, verbose_name="РќРѕРјРµСЂ РІРµСЂСЃРёРё")
+    is_approved = models.BooleanField(default=False, verbose_name="РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ РІРµСЂСЃРёСЏ")
+    order_number = models.CharField(max_length=20, blank=True, verbose_name="РќРѕРјРµСЂ РїСЂРёРєР°Р·Р° РѕР± СѓС‚РІРµСЂР¶РґРµРЅРёРё")
+    order_date = models.DateField(null=True, blank=True, verbose_name="Р”Р°С‚Р° РїСЂРёРєР°Р·Р° РѕР± СѓС‚РІРµСЂР¶РґРµРЅРёРё")
+    comparison_approved = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='as_approved_for',
+        verbose_name="Р”Р»СЏ СЃСЂР°РІРЅРµРЅРёСЏ: СѓС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ РІРµСЂСЃРёСЏ РїСЂРѕС€Р»РѕРіРѕ РіРѕРґР°",
+    )
+    comparison_previous = models.ForeignKey(
+        'self', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='as_previous_for',
+        verbose_name="Р”Р»СЏ СЃСЂР°РІРЅРµРЅРёСЏ: РїСЂРµРґС‹РґСѓС‰Р°СЏ РёС‚РµСЂР°С†РёСЏ С‚РµРєСѓС‰РµРіРѕ РіРѕРґР°",
+    )
+    publication_date = models.DateField(null=True, blank=True, verbose_name="Р”Р°С‚Р° РїСѓР±Р»РёРєР°С†РёРё")
+    planned_check_date = models.DateField(null=True, blank=True, verbose_name="РџР»Р°РЅРѕРІР°СЏ РґР°С‚Р° РѕРєРѕРЅС‡Р°РЅРёСЏ РїСЂРѕРІРµСЂРєРё")
+    actual_check_date = models.DateField(null=True, blank=True, verbose_name="Р¤Р°РєС‚РёС‡РµСЃРєР°СЏ РґР°С‚Р° РїСЂРѕРІРµСЂРєРё")
+    note = models.TextField(blank=True, verbose_name="РџСЂРёРјРµС‡Р°РЅРёРµ")
+    result = models.TextField(blank=True, verbose_name="Р РµР·СѓР»СЊС‚Р°С‚ РїСЂРѕРІРµСЂРєРё")
+    status = models.ForeignKey(Status, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="РЎС‚Р°С‚СѓСЃ")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Р’РµСЂСЃРёСЏ РРџР "
+        verbose_name_plural = "Р’РµСЂСЃРёРё РРџР "
+        ordering = ['-year_disclosure', 'tso', '-version_number']
+        unique_together = ['tso', 'subject_rf', 'year_disclosure', 'version_number']
+
+    def save(self, *args, **kwargs):
+        if not self.version_number:
+            max_num = IPRVersion.objects.filter(
+                tso=self.tso,
+                subject_rf=self.subject_rf,
+                year_disclosure=self.year_disclosure,
+            ).aggregate(m=models.Max('version_number'))['m'] or 0
+            self.version_number = max_num + 1
+
+        self.code = (
+            f"{self.tso.abbreviation}-"
+            f"{self.subject_rf.code:02d}:"
+            f"{self.year_disclosure}-"
+            f"{self.version_number:02d} ("
+            f"{self.year_start}-{self.year_end})"
+        )
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.code or f"РРџР  {self.tso} {self.year_disclosure} (v{self.version_number})"
+
+
+class Project(models.Model):
+    """РњР°СЃС‚РµСЂ-СЃРїСЂР°РІРѕС‡РЅРёРє РїСЂРѕРµРєС‚РѕРІ РўРЎРћ (СЃРєРІРѕР·РЅРѕР№, РЅРµ РїСЂРёРІСЏР·Р°РЅ Рє РРџР )."""
+    tso = models.ForeignKey(TSO, on_delete=models.CASCADE, verbose_name="РўРЎРћ")
+    project_code = models.CharField(max_length=100, verbose_name="РРґРµРЅС‚РёС„РёРєР°С‚РѕСЂ РїСЂРѕРµРєС‚Р° РѕС‚ РўРЎРћ")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "РџСЂРѕРµРєС‚ (РјР°СЃС‚РµСЂ)"
+        verbose_name_plural = "РџСЂРѕРµРєС‚С‹ (РјР°СЃС‚РµСЂ-СЃРїСЂР°РІРѕС‡РЅРёРє)"
+        ordering = ['project_code']
+        unique_together = ['tso', 'project_code']
+
+    def __str__(self):
+        return f"{self.project_code} ({self.tso.short_name})"
+
+
+class ProjectVersion(models.Model):
+    """Р’РµСЂСЃРёСЏ РїСЂРѕРµРєС‚Р° РІ РєРѕРЅРєСЂРµС‚РЅРѕР№ РІРµСЂСЃРёРё РРџР ."""
+    STAGE_CHOICES = [
+        ('', 'вЂ”'),
+        ('Рџ', 'Рџ вЂ” РїСЂРѕРµРєС‚РёСЂРѕРІР°РЅРёРµ'),
+        ('РЎ', 'РЎ вЂ” СЃС‚СЂРѕРёС‚РµР»СЊСЃС‚РІРѕ'),
+        ('Рќ', 'Рќ вЂ” РЅРѕРІРѕРµ СЃС‚СЂРѕРёС‚РµР»СЊСЃС‚РІРѕ'),
+        ('Р', 'Р вЂ” РёРЅРѕРµ'),
+        ('Р—', 'Р— вЂ” Р·Р°РІРµСЂС€С‘РЅ'),
+    ]
+
+    project = models.ForeignKey(
+        Project, on_delete=models.CASCADE,
+        related_name='versions',
+        verbose_name="РњР°СЃС‚РµСЂ-РїСЂРѕРµРєС‚",
+    )
+    ipr_version = models.ForeignKey(
+        IPRVersion, on_delete=models.CASCADE,
+        related_name='project_versions',
+        verbose_name="Р’РµСЂСЃРёСЏ РРџР ",
+    )
+    version_number = models.IntegerField(default=0, verbose_name="РќРѕРјРµСЂ РІРµСЂСЃРёРё РїСЂРѕРµРєС‚Р°")
+    code = models.CharField(max_length=150, unique=True, blank=True, verbose_name="РљРѕРґ РІРµСЂСЃРёРё РїСЂРѕРµРєС‚Р°")
+    name = models.CharField(max_length=500, verbose_name="РќР°РёРјРµРЅРѕРІР°РЅРёРµ РїСЂРѕРµРєС‚Р°")
+
+    # Р”РІР° РїРѕР»СЏ РёРµСЂР°СЂС…РёРё: Р·Р°РіСЂСѓР¶РµРЅРЅРѕРµ Рё СЃРїСЂР°РІРѕС‡РЅРѕРµ
+    hierarchy_code = models.CharField(
+        max_length=20, blank=True,
+        verbose_name="РљРѕРґ СѓР·Р»Р° РёРµСЂР°СЂС…РёРё (РєР°Рє РІ С„РѕСЂРјРµ)",
+        help_text="РќР°РїСЂРёРјРµСЂ, 1.1.1.3",
+    )
+    hierarchy_node = models.ForeignKey(
+        HierarchyNode, on_delete=models.PROTECT,
+        null=True, blank=True,
+        verbose_name="РЈР·РµР» РёРµСЂР°СЂС…РёРё (СЃРїСЂР°РІРѕС‡РЅРёРє)",
+        help_text="Р—Р°РїРѕР»РЅСЏРµС‚СЃСЏ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё, РµСЃР»Рё РєРѕРґ РЅР°Р№РґРµРЅ РІ СЃРїСЂР°РІРѕС‡РЅРёРєРµ",
+    )
+
+    stage = models.CharField(max_length=2, choices=STAGE_CHOICES, blank=True, verbose_name="РЎС‚Р°РґРёСЏ СЂРµР°Р»РёР·Р°С†РёРё")
+    year_start = models.IntegerField(null=True, blank=True, verbose_name="Р“РѕРґ РЅР°С‡Р°Р»Р°")
+    year_end = models.IntegerField(null=True, blank=True, verbose_name="Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Р’РµСЂСЃРёСЏ РїСЂРѕРµРєС‚Р°"
+        verbose_name_plural = "Р’РµСЂСЃРёРё РїСЂРѕРµРєС‚РѕРІ"
+        ordering = ['project__project_code', '-version_number']
+        unique_together = ['project', 'ipr_version']
+
+    def save(self, *args, **kwargs):
+        # РђРІС‚РѕРЅСѓРјРµСЂР°С†РёСЏ РІРµСЂСЃРёРё
+        if not self.version_number:
+            max_v = ProjectVersion.objects.filter(
+                project=self.project
+            ).aggregate(m=models.Max('version_number'))['m'] or 0
+            self.version_number = max_v + 1
+
+        # РљРѕРґ РІРµСЂСЃРёРё
+        self.code = f"{self.project.project_code}/V{self.version_number:03d}"
+
+        # РђРІС‚РѕРїРѕРёСЃРє СѓР·Р»Р° РёРµСЂР°СЂС…РёРё РїРѕ РєРѕРґСѓ (РµСЃР»Рё РєРѕРґ Р·Р°РґР°РЅ)
+        if self.hierarchy_code:
+            self.hierarchy_node = HierarchyNode.objects.filter(code=self.hierarchy_code).first()
+        else:
+            self.hierarchy_node = None
+
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return self.code or f"{self.project.project_code} v{self.version_number}"
+
+    @property
+    def hierarchy_status(self):
+        """РЎС‚Р°С‚СѓСЃ СЃРѕРїРѕСЃС‚Р°РІР»РµРЅРёСЏ СѓР·Р»Р°: 'ok' / 'not_found' / 'wrong_level' / 'empty'."""
+        if not self.hierarchy_code:
+            return 'empty'
+        if not self.hierarchy_node:
+            return 'not_found'
+        if self.hierarchy_node.project_assign_level != 2:
+            return 'wrong_level'
+        return 'ok'
+
+
+===== \core\tests.py =====
+from django.test import TestCase
+
+# Create your tests here.
+
+
+
+===== \core\urls.py =====
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path('', views.home, name='home'),
+    path('tso/', views.tso_list, name='tso_list'),
+    path('subjects/', views.subject_list, name='subject_list'),
+
+    # Р’РµСЂСЃРёРё РРџР 
+    path('ipr/', views.ipr_list, name='ipr_list'),
+    path('ipr/export/', views.ipr_export, name='ipr_export'),
+    path('ipr/new/', views.ipr_create, name='ipr_create'),
+    path('ipr/<int:pk>/', views.ipr_detail, name='ipr_detail'),
+    path('ipr/<int:pk>/edit/', views.ipr_edit, name='ipr_edit'),
+    path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
+    path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
+
+    # Р’РµСЂСЃРёРё РїСЂРѕРµРєС‚РѕРІ
+    path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
+    path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
+    path('ipr/<int:ipr_pk>/projects/new/', views.project_create, name='project_create'),
+    path('ipr/<int:ipr_pk>/projects/<int:pk>/edit/', views.project_edit, name='project_edit'),
+    path('ipr/<int:ipr_pk>/projects/<int:pk>/delete/', views.project_delete, name='project_delete'),
+]
+
+
+===== \core\views.py =====
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib import messages
+from django.db.models import Q, Max
+from django.http import HttpResponse
+from datetime import datetime
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+
+from .models import (
+    TSO, SubjectRF, Status, RegForm, HierarchyNode,
+    IPRVersion, Project, ProjectVersion,
+)
+from .forms import IPRVersionForm, ProjectVersionForm
+
+
+# ---------- РЎРїСЂР°РІРѕС‡РЅРёРєРё ----------
+
+def home(request):
+    ctx = {
+        'tso_count': TSO.objects.count(),
+        'subject_count': SubjectRF.objects.count(),
+        'status_count': Status.objects.count(),
+        'form_count': RegForm.objects.count(),
+        'hier_count': HierarchyNode.objects.count(),
+        'ipr_count': IPRVersion.objects.count(),
+    }
+    return render(request, 'core/home.html', ctx)
+
+
+def tso_list(request):
+    return render(request, 'core/tso_list.html', {'items': TSO.objects.all()})
+
+
+def subject_list(request):
+    return render(request, 'core/subject_list.html', {'items': SubjectRF.objects.all()})
+
+
+# ---------- Р’РµСЂСЃРёРё РРџР  ----------
+
+IPR_SORT_FIELDS = {
+    'code': 'code', 'tso': 'tso__short_name', 'subject': 'subject_rf__code',
+    'period': 'year_start', 'year': 'year_disclosure', 'version': 'version_number',
+    'approved': 'is_approved', 'status': 'status__name',
+    'planned': 'planned_check_date', 'actual': 'actual_check_date',
+    'published': 'publication_date', 'created': 'created_at', 'updated': 'updated_at',
+}
+
+
+def _apply_ipr_filters(qs, request):
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) |
+            Q(tso__short_name__icontains=q) |
+            Q(tso__full_name__icontains=q) |
+            Q(subject_rf__name__icontains=q)
+        )
+    if request.GET.get('tso'):
+        qs = qs.filter(tso_id=request.GET['tso'])
+    if request.GET.get('status'):
+        qs = qs.filter(status_id=request.GET['status'])
+    if request.GET.get('year'):
+        qs = qs.filter(year_disclosure=request.GET['year'])
+    approved = request.GET.get('approved', '')
+    if approved == '1':
+        qs = qs.filter(is_approved=True)
+    elif approved == '0':
+        qs = qs.filter(is_approved=False)
+    return qs
+
+
+def _apply_ipr_sort(qs, request):
+    sort_key = request.GET.get('sort', 'year')
+    sort_field = IPR_SORT_FIELDS.get(sort_key, 'year_disclosure')
+    sort_dir = request.GET.get('dir', 'desc')
+    return qs.order_by(('' if sort_dir == 'asc' else '-') + sort_field), sort_key, sort_dir
+
+
+def ipr_list(request):
+    qs = IPRVersion.objects.select_related('tso', 'subject_rf', 'status')
+    qs = _apply_ipr_filters(qs, request)
+    qs, sort_key, sort_dir = _apply_ipr_sort(qs, request)
+
+    ctx = {
+        'items': qs,
+        'tso_options': TSO.objects.all(),
+        'status_options': Status.objects.filter(entity_type='РІРµСЂСЃРёСЏ РРџР '),
+        'year_options': IPRVersion.objects.values_list('year_disclosure', flat=True)
+                            .distinct().order_by('-year_disclosure'),
+        'filter_q': request.GET.get('q', ''),
+        'filter_tso': request.GET.get('tso', ''),
+        'filter_status': request.GET.get('status', ''),
+        'filter_year': str(request.GET.get('year', '')),
+        'filter_approved': request.GET.get('approved', ''),
+        'sort_key': sort_key, 'sort_dir': sort_dir,
+    }
+    return render(request, 'core/ipr_list.html', ctx)
+
+
+IPR_EXPORT_COLUMNS = {
+    'code': ('РљРѕРґ РРџР ', lambda v: v.code),
+    'tso': ('РўРЎРћ', lambda v: v.tso.short_name),
+    'subject': ('РЎСѓР±СЉРµРєС‚ Р Р¤', lambda v: v.subject_rf.name),
+    'period': ('РџРµСЂРёРѕРґ', lambda v: f"{v.year_start}вЂ“{v.year_end}"),
+    'year': ('Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ', lambda v: v.year_disclosure),
+    'version': ('Р’РµСЂСЃРёСЏ', lambda v: v.version_number),
+    'approved': ('РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ', lambda v: 'Р”Р°' if v.is_approved else 'РќРµС‚'),
+    'order': ('РџСЂРёРєР°Р·',
+              lambda v: f"в„– {v.order_number} РѕС‚ {v.order_date.strftime('%d.%m.%Y')}"
+                        if v.order_number and v.order_date else 'вЂ”'),
+    'status': ('РЎС‚Р°С‚СѓСЃ', lambda v: v.status.name if v.status else 'вЂ”'),
+    'planned': ('РџР»Р°РЅРѕРІР°СЏ РїСЂРѕРІРµСЂРєР°',
+                lambda v: v.planned_check_date.strftime('%d.%m.%Y')
+                          if v.planned_check_date else 'вЂ”'),
+    'actual': ('Р¤Р°РєС‚РёС‡РµСЃРєР°СЏ РїСЂРѕРІРµСЂРєР°',
+               lambda v: v.actual_check_date.strftime('%d.%m.%Y')
+                         if v.actual_check_date else 'вЂ”'),
+    'published': ('Р”Р°С‚Р° РїСѓР±Р»РёРєР°С†РёРё',
+                  lambda v: v.publication_date.strftime('%d.%m.%Y')
+                            if v.publication_date else 'вЂ”'),
+    'created': ('РЎРѕР·РґР°РЅР°', lambda v: v.created_at.strftime('%d.%m.%Y %H:%M')),
+    'updated': ('РР·РјРµРЅРµРЅР°', lambda v: v.updated_at.strftime('%d.%m.%Y %H:%M')),
+    'actions': ('Р”РµР№СЃС‚РІРёСЏ', lambda v: ''),
+}
+
+
+def ipr_export(request):
+    qs = IPRVersion.objects.select_related('tso', 'subject_rf', 'status')
+    qs = _apply_ipr_filters(qs, request)
+    qs, _, _ = _apply_ipr_sort(qs, request)
+
+    cols_param = request.GET.get('cols', '')
+    if cols_param:
+        cols = [c for c in cols_param.split(',') if c in IPR_EXPORT_COLUMNS]
+    else:
+        cols = [c for c in IPR_EXPORT_COLUMNS if c != 'actions']
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Р’РµСЂСЃРёРё РРџР '
+
+    header_font = Font(bold=True)
+    header_fill = PatternFill('solid', fgColor='D9E1F2')
+    for col_idx, col_key in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=IPR_EXPORT_COLUMNS[col_key][0])
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for row_idx, obj in enumerate(qs, start=2):
+        for col_idx, col_key in enumerate(cols, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=IPR_EXPORT_COLUMNS[col_key][1](obj))
+
+    for col_idx, _ in enumerate(cols, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 22
+    ws.freeze_panes = 'A2'
+    ws.row_dimensions[1].height = 30
+
+    filename = f"ipr_versions_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
+
+
+def ipr_create(request):
+    if request.method == 'POST':
+        form = IPRVersionForm(request.POST)
+        if form.is_valid():
+            obj = form.save()
+            messages.success(request, f'РЎРѕР·РґР°РЅР° РІРµСЂСЃРёСЏ РРџР : {obj.code}')
+            return redirect('ipr_detail', pk=obj.pk)
+    else:
+        form = IPRVersionForm()
+    return render(request, 'core/ipr_form.html', {
+        'form': form, 'title': 'РќРѕРІР°СЏ РІРµСЂСЃРёСЏ РРџР ', 'is_edit': False,
+    })
+
+
+def ipr_detail(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    return render(request, 'core/ipr_detail.html', {
+        'obj': obj,
+        'projects_count': obj.project_versions.count(),
+    })
+
+
+def ipr_edit(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        form = IPRVersionForm(request.POST, instance=obj)
+        if form.is_valid():
+            obj = form.save()
+            messages.success(request, f'Р’РµСЂСЃРёСЏ РРџР  СЃРѕС…СЂР°РЅРµРЅР°: {obj.code}')
+            return redirect('ipr_detail', pk=obj.pk)
+    else:
+        form = IPRVersionForm(instance=obj)
+    return render(request, 'core/ipr_form.html', {
+        'form': form, 'title': f'Р РµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ: {obj.code}',
+        'obj': obj, 'is_edit': True,
+    })
+
+
+def ipr_delete(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        code = obj.code
+        obj.delete()
+        messages.success(request, f'Р’РµСЂСЃРёСЏ РРџР  СѓРґР°Р»РµРЅР°: {code}')
+        return redirect('ipr_list')
+    return render(request, 'core/ipr_confirm_delete.html', {'obj': obj})
+
+
+def ipr_copy(request, pk):
+    src = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        copy = IPRVersion(
+            tso=src.tso, subject_rf=src.subject_rf,
+            year_start=src.year_start, year_end=src.year_end,
+            year_disclosure=src.year_disclosure,
+            is_approved=False,
+            comparison_approved=src.comparison_approved,
+            comparison_previous=src.comparison_previous,
+            planned_check_date=src.planned_check_date,
+            note=(src.note + '\n\n[РљРѕРїРёСЏ СЃ РІРµСЂСЃРёРё ' + src.code + ']').strip(),
+        )
+        try:
+            copy.status = Status.objects.get(entity_type='РІРµСЂСЃРёСЏ РРџР ', code='1')
+        except Status.DoesNotExist:
+            pass
+        copy.save()
+        messages.success(request, f'РЎРѕР·РґР°РЅР° РєРѕРїРёСЏ: {copy.code}')
+        return redirect('ipr_edit', pk=copy.pk)
+    return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
+
+
+# ---------- Р’РµСЂСЃРёРё РїСЂРѕРµРєС‚РѕРІ ----------
+
+PROJECT_SORT_FIELDS = {
+    'code': 'code', 'project_code': 'project__project_code',
+    'name': 'name', 'hierarchy': 'hierarchy_node__order',
+    'stage': 'stage', 'year_start': 'year_start', 'year_end': 'year_end',
+    'created': 'created_at', 'updated': 'updated_at',
+}
+
+
+def _apply_project_filters(qs, request):
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) |
+            Q(project__project_code__icontains=q) |
+            Q(name__icontains=q)
+        )
+    if request.GET.get('node'):
+        qs = qs.filter(hierarchy_node_id=request.GET['node'])
+    if request.GET.get('stage'):
+        qs = qs.filter(stage=request.GET['stage'])
+    # Р¤РёР»СЊС‚СЂ В«С‚РѕР»СЊРєРѕ Р±РµР· СѓР·Р»Р°В» вЂ” РґР»СЏ РїРѕРёСЃРєР° РїСЂРѕР±Р»РµРј РїРѕСЃР»Рµ РёРјРїРѕСЂС‚Р°
+    if request.GET.get('no_node') == '1':
+        qs = qs.filter(hierarchy_node__isnull=True, hierarchy_code__gt='')
+    return qs
+
+
+def _apply_project_sort(qs, request):
+    sort_key = request.GET.get('sort', 'code')
+    sort_field = PROJECT_SORT_FIELDS.get(sort_key, 'code')
+    sort_dir = request.GET.get('dir', 'asc')
+    return qs.order_by(('' if sort_dir == 'asc' else '-') + sort_field), sort_key, sort_dir
+
+
+def project_list(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
+    qs = _apply_project_filters(qs, request)
+    qs, sort_key, sort_dir = _apply_project_sort(qs, request)
+
+    ctx = {
+        'ipr': ipr,
+        'items': qs,
+        'node_options': HierarchyNode.objects.order_by('order', 'code'),
+        'stage_choices': ProjectVersion.STAGE_CHOICES,
+        'filter_q': request.GET.get('q', ''),
+        'filter_node': request.GET.get('node', ''),
+        'filter_stage': request.GET.get('stage', ''),
+        'filter_no_node': request.GET.get('no_node', ''),
+        'sort_key': sort_key, 'sort_dir': sort_dir,
+    }
+    return render(request, 'core/project_list.html', ctx)
+
+
+PROJECT_EXPORT_COLUMNS = {
+    'code': ('РљРѕРґ РІРµСЂСЃРёРё', lambda p: p.code),
+    'project_code': ('ID РїСЂРѕРµРєС‚Р°', lambda p: p.project.project_code),
+    'name': ('РќР°РёРјРµРЅРѕРІР°РЅРёРµ', lambda p: p.name),
+    'hierarchy_code': ('РљРѕРґ СѓР·Р»Р° (С„РѕСЂРјР°)', lambda p: p.hierarchy_code or 'вЂ”'),
+    'hierarchy': ('РЈР·РµР» РёРµСЂР°СЂС…РёРё (СЃРїСЂР°РІ.)',
+                  lambda p: f"{p.hierarchy_node.code} вЂ” {p.hierarchy_node.name}"
+                            if p.hierarchy_node else 'вЂ”'),
+    'hierarchy_status': ('РЎС‚Р°С‚СѓСЃ СѓР·Р»Р°', lambda p: {
+        'ok': 'РћРљ', 'not_found': 'РќРµ РЅР°Р№РґРµРЅ', 'wrong_level': 'РќРµРІРµСЂРЅС‹Р№ СѓСЂРѕРІРµРЅСЊ',
+        'empty': 'вЂ”',
+    }.get(p.hierarchy_status, 'вЂ”')),
+    'stage': ('РЎС‚Р°РґРёСЏ', lambda p: p.get_stage_display() if p.stage else 'вЂ”'),
+    'year_start': ('Р“РѕРґ РЅР°С‡Р°Р»Р°', lambda p: p.year_start or 'вЂ”'),
+    'year_end': ('Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ', lambda p: p.year_end or 'вЂ”'),
+    'created': ('РЎРѕР·РґР°РЅ', lambda p: p.created_at.strftime('%d.%m.%Y %H:%M')),
+    'updated': ('РР·РјРµРЅС‘РЅ', lambda p: p.updated_at.strftime('%d.%m.%Y %H:%M')),
+}
+
+
+def project_export(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
+    qs = _apply_project_filters(qs, request)
+    qs, _, _ = _apply_project_sort(qs, request)
+
+    cols_param = request.GET.get('cols', '')
+    if cols_param:
+        cols = [c for c in cols_param.split(',') if c in PROJECT_EXPORT_COLUMNS]
+    else:
+        cols = list(PROJECT_EXPORT_COLUMNS.keys())
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'РџСЂРѕРµРєС‚С‹ РРџР '
+
+    header_font = Font(bold=True)
+    header_fill = PatternFill('solid', fgColor='D9E1F2')
+    for col_idx, col_key in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][0])
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for row_idx, obj in enumerate(qs, start=2):
+        for col_idx, col_key in enumerate(cols, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][1](obj))
+
+    for col_idx, _ in enumerate(cols, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 28
+    ws.freeze_panes = 'A2'
+    ws.row_dimensions[1].height = 30
+
+    safe_code = ipr.code.replace(' ', '_').replace(':', '_').replace('(', '').replace(')', '')
+    filename = f"projects_{safe_code}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
+
+
+def project_create(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    if request.method == 'POST':
+        form = ProjectVersionForm(request.POST)
+        if form.is_valid():
+            project_code = form.cleaned_data['project_code'].strip()
+            # РќР°Р№С‚Рё РёР»Рё СЃРѕР·РґР°С‚СЊ РјР°СЃС‚РµСЂ-РїСЂРѕРµРєС‚
+            project, _ = Project.objects.get_or_create(
+                tso=ipr.tso, project_code=project_code,
+            )
+            pv = form.save(commit=False)
+            pv.project = project
+            pv.ipr_version = ipr
+            try:
+                pv.save()
+                messages.success(request, f'РЎРѕР·РґР°РЅР° РІРµСЂСЃРёСЏ РїСЂРѕРµРєС‚Р°: {pv.code}')
+                return redirect('project_list', ipr_pk=ipr.pk)
+            except Exception as e:
+                messages.error(request, f'РћС€РёР±РєР° СЃРѕС…СЂР°РЅРµРЅРёСЏ: {e}')
+        else:
+            messages.error(request, 'РџСЂРѕРІРµСЂСЊС‚Рµ Р·Р°РїРѕР»РЅРµРЅРёРµ С„РѕСЂРјС‹')
+    else:
+        form = ProjectVersionForm()
+    return render(request, 'core/project_form.html', {
+        'form': form, 'ipr': ipr, 'title': 'РќРѕРІС‹Р№ РїСЂРѕРµРєС‚', 'is_edit': False,
+    })
+
+
+def project_edit(request, ipr_pk, pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
+    if request.method == 'POST':
+        form = ProjectVersionForm(request.POST, instance=obj)
+        if form.is_valid():
+            new_code = form.cleaned_data['project_code'].strip()
+            # Р•СЃР»Рё РєРѕРґ РёР·РјРµРЅРёР»СЃСЏ вЂ” РёС‰РµРј/СЃРѕР·РґР°С‘Рј РґСЂСѓРіРѕР№ РјР°СЃС‚РµСЂ-РїСЂРѕРµРєС‚
+            if new_code != obj.project.project_code:
+                project, _ = Project.objects.get_or_create(
+                    tso=ipr.tso, project_code=new_code,
+                )
+                obj.project = project
+            obj = form.save(commit=False)
+            obj.save()
+            messages.success(request, f'РџСЂРѕРµРєС‚ СЃРѕС…СЂР°РЅС‘РЅ: {obj.code}')
+            return redirect('project_list', ipr_pk=ipr.pk)
+    else:
+        form = ProjectVersionForm(instance=obj)
+    return render(request, 'core/project_form.html', {
+        'form': form, 'ipr': ipr, 'obj': obj,
+        'title': f'Р РµРґР°РєС‚РёСЂРѕРІР°РЅРёРµ: {obj.code}', 'is_edit': True,
+    })
+
+
+def project_delete(request, ipr_pk, pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
+    if request.method == 'POST':
+        code = obj.code
+        obj.delete()
+        messages.success(request, f'РџСЂРѕРµРєС‚ СѓРґР°Р»С‘РЅ: {code}')
+        return redirect('project_list', ipr_pk=ipr.pk)
+    return render(request, 'core/project_confirm_delete.html', {'ipr': ipr, 'obj': obj})
+
+
+===== \core\__init__.py =====
+
+
+===== \core\management\__init__.py =====
+
+
+===== \core\management\commands\seed.py =====
+from django.core.management.base import BaseCommand
+from core.models import TSO, SubjectRF, Status, RegForm, HierarchyNode
+
+
+class Command(BaseCommand):
+    help = 'Р—Р°РїРѕР»РЅРµРЅРёРµ СЃРїСЂР°РІРѕС‡РЅРёРєРѕРІ РЅР°С‡Р°Р»СЊРЅС‹РјРё РґР°РЅРЅС‹РјРё (MVP)'
+
+    def handle(self, *args, **options):
+        # РЎСѓР±СЉРµРєС‚С‹ Р Р¤
+        for code, name in [(77, 'Рі. РњРѕСЃРєРІР°'), (50, 'РњРѕСЃРєРѕРІСЃРєР°СЏ РѕР±Р»Р°СЃС‚СЊ'), (78, 'Рі. РЎР°РЅРєС‚-РџРµС‚РµСЂР±СѓСЂРі')]:
+            SubjectRF.objects.get_or_create(code=code, defaults={'name': name})
+
+        # РўРЎРћ
+        for short, full, abbr, egru in [
+            ('Р›СЋС‚РёРєРё', 'РћРћРћ В«Р›СЋС‚РёРєРё Рё Р РѕРјР°С€РєРёВ»', 'Р›РР ', '1082130015410'),
+            ('Р¦РІРµС‚РѕС‡РєРё', 'РћРћРћ В«Р›СЋС‚РёРєРё-Р¦РІРµС‚РѕС‡РєРёВ»', 'Р›Р¦Р’', '1082130015450'),
+            ('РџСЂРёРјР°', 'РћРћРћ В«РџСЂРёРјР°В»', 'РџР Рњ', '1072130016450'),
+        ]:
+            TSO.objects.get_or_create(
+                abbreviation=abbr,
+                defaults={'short_name': short, 'full_name': full, 'egru': egru},
+            )
+
+        # РЎС‚Р°С‚СѓСЃС‹ РІРµСЂСЃРёР№ РРџР 
+        for et, code, name in [
+            ('РІРµСЂСЃРёСЏ РРџР ', '1', 'РІ СЂР°Р±РѕС‚Рµ'),
+            ('РІРµСЂСЃРёСЏ РРџР ', '2', 'РїСЂРѕРІРµСЂРµРЅРѕ СЃ РѕС€РёР±РєР°РјРё'),
+            ('РІРµСЂСЃРёСЏ РРџР ', '3', 'РїСЂРѕРІРµСЂРµРЅРѕ Р±РµР· РѕС€РёР±РѕРє'),
+            ('РІРµСЂСЃРёСЏ РРџР ', '4', 'РѕС€РёР±РѕС‡РЅР°СЏ РІРµСЂСЃРёСЏ'),
+            ('РІРµСЂСЃРёСЏ РРџР ', '5', 'СѓС‚РІРµСЂР¶РґРµРЅРѕ'),
+        ]:
+            Status.objects.get_or_create(entity_type=et, code=code, defaults={'name': name})
+
+        # Р РµРіР»Р°РјРµРЅС‚РЅС‹Рµ С„РѕСЂРјС‹ (MVP: 2, 3, 4, 17)
+        for dt, num, sheet, name, by_proj, by_year, all_proj in [
+            ('form', '2', '', 'Р¤РѕСЂРјР° 2. РџР»Р°РЅ С„РёРЅР°РЅСЃРёСЂРѕРІР°РЅРёСЏ РєР°РїРёС‚Р°Р»СЊРЅС‹С… РІР»РѕР¶РµРЅРёР№', True, False, True),
+            ('form', '3', '', 'Р¤РѕСЂРјР° 3. РџР»Р°РЅ РѕСЃРІРѕРµРЅРёСЏ РєР°РїРёС‚Р°Р»СЊРЅС‹С… РІР»РѕР¶РµРЅРёР№', True, False, True),
+            ('form', '4', '', 'Р¤РѕСЂРјР° 4. РџР»Р°РЅ РІРІРѕРґР° РѕСЃРЅРѕРІРЅС‹С… СЃСЂРµРґСЃС‚РІ', True, False, True),
+            ('form', '17', '', 'Р¤РѕСЂРјР° 17. РРЅРґРµРєСЃС‹-РґРµС„Р»СЏС‚РѕСЂС‹', False, True, False),
+        ]:
+            RegForm.objects.get_or_create(
+                doc_type=dt, form_number=num,
+                defaults={'name': name, 'by_project': by_proj,
+                          'by_year': by_year, 'contains_all_projects': all_proj},
+            )
+
+        # РРµСЂР°СЂС…РёСЏ РРџР  (СѓРїСЂРѕС‰С‘РЅРЅС‹Р№ РЅР°Р±РѕСЂ СѓР·Р»РѕРІ, РІСЃС‚СЂРµС‡Р°СЋС‰РёС…СЃСЏ РІ РЅР°С€РёС… С„РѕСЂРјР°С…)
+        nodes = [
+            ('0', 'Р’РЎР•Р“Рћ РїРѕ РёРЅРІРµСЃС‚РёС†РёРѕРЅРЅРѕР№ РїСЂРѕРіСЂР°РјРјРµ, РІ С‚РѕРј С‡РёСЃР»Рµ:', None, 1, 0),
+            ('0.1', 'РўРµС…РЅРѕР»РѕРіРёС‡РµСЃРєРѕРµ РїСЂРёСЃРѕРµРґРёРЅРµРЅРёРµ, РІСЃРµРіРѕ', '0', 2, 0),
+            ('0.2', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ, РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ, С‚РµС…РЅРёС‡РµСЃРєРѕРµ РїРµСЂРµРІРѕРѕСЂСѓР¶РµРЅРёРµ, РІСЃРµРіРѕ', '0', 2, 0),
+            ('0.3', 'РРЅРІРµСЃС‚РёС†РёРѕРЅРЅС‹Рµ РїСЂРѕРµРєС‚С‹, РѕР±СѓСЃР»РѕРІР»РµРЅРЅС‹Рµ СЃС…РµРјР°РјРё Рё РїСЂРѕРіСЂР°РјРјР°РјРё', '0', 2, 0),
+            ('0.4', 'РџСЂРѕС‡РµРµ РЅРѕРІРѕРµ СЃС‚СЂРѕРёС‚РµР»СЊСЃС‚РІРѕ', '0', 2, 0),
+            ('0.5', 'РџРѕРєСѓРїРєР° Р·РµРјРµР»СЊРЅС‹С… СѓС‡Р°СЃС‚РєРѕРІ', '0', 2, 0),
+            ('0.6', 'РџСЂРѕС‡РёРµ РёРЅРІРµСЃС‚РёС†РёРѕРЅРЅС‹Рµ РїСЂРѕРµРєС‚С‹', '0', 2, 0),
+            ('1', 'РќР°РёРјРµРЅРѕРІР°РЅРёРµ СЃСѓР±СЉРµРєС‚Р° Р Р¤', '0', 1, 1),
+            ('1.1', 'РўРµС…РЅРѕР»РѕРіРёС‡РµСЃРєРѕРµ РїСЂРёСЃРѕРµРґРёРЅРµРЅРёРµ', '1', 2, 1),
+            ('1.1.1', 'РўРџ СЌРЅРµСЂРіРѕРїСЂРёРЅРёРјР°СЋС‰РёС… СѓСЃС‚СЂРѕР№СЃС‚РІ', '1.1', 3, 1),
+            ('1.1.1.1', 'РўРџ РґРѕ 15 РєР’С‚', '1.1.1', 4, 3),
+            ('1.1.1.2', 'РўРџ РґРѕ 150 РєР’С‚', '1.1.1', 4, 3),
+            ('1.1.1.3', 'РўРџ СЃРІС‹С€Рµ 150 РєР’С‚', '1.1.1', 4, 2),
+            ('1.1.4', 'РЈСЃРёР»РµРЅРёРµ СЌР»РµРєС‚СЂРёС‡РµСЃРєРѕР№ СЃРµС‚Рё', '1.1', 3, 1),
+            ('1.1.4.1', 'РЎС‚СЂРѕРёС‚РµР»СЊСЃС‚РІРѕ РЅРѕРІС‹С… РѕР±СЉРµРєС‚РѕРІ РґР»СЏ СѓСЃРёР»РµРЅРёСЏ', '1.1.4', 4, 2),
+            ('1.1.4.2', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ РґР»СЏ СѓСЃРёР»РµРЅРёСЏ', '1.1.4', 4, 2),
+            ('1.2', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ, РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ, С‚РµС…РїРµСЂРµРІРѕРѕСЂСѓР¶РµРЅРёРµ', '1', 2, 1),
+            ('1.2.1', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ, РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ РїРѕРґСЃС‚Р°РЅС†РёР№, Р Рџ', '1.2', 3, 1),
+            ('1.2.1.1', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ РўРџ', '1.2.1', 4, 2),
+            ('1.2.1.2', 'РњРѕРґРµСЂРЅРёР·Р°С†РёСЏ, С‚РµС…РїРµСЂРµРІРѕРѕСЂСѓР¶РµРЅРёРµ РўРџ', '1.2.1', 4, 2),
+            ('1.2.2', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ, РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ Р›Р­Рџ', '1.2', 3, 1),
+            ('1.2.2.1', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ Р›Р­Рџ', '1.2.2', 4, 2),
+            ('1.2.2.2', 'РњРѕРґРµСЂРЅРёР·Р°С†РёСЏ, С‚РµС…РїРµСЂРµРІРѕРѕСЂСѓР¶РµРЅРёРµ Р›Р­Рџ', '1.2.2', 4, 2),
+            ('1.2.3', 'Р Р°Р·РІРёС‚РёРµ Рё РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ СѓС‡С‘С‚Р° Р­Р­', '1.2', 3, 1),
+            ('1.2.3.1', 'РЈСЃС‚Р°РЅРѕРІРєР° РџРЈ 0,22 (0,4) РєР’', '1.2.3', 4, 2),
+            ('1.2.3.2', 'РЈСЃС‚Р°РЅРѕРІРєР° РџРЈ 6 (10) РєР’', '1.2.3', 4, 2),
+            ('1.2.3.3', 'РЈСЃС‚Р°РЅРѕРІРєР° РџРЈ 35 РєР’', '1.2.3', 4, 2),
+            ('1.2.3.4', 'РЈСЃС‚Р°РЅРѕРІРєР° РџРЈ 110 РєР’ Рё РІС‹С€Рµ', '1.2.3', 4, 2),
+            ('1.2.3.5', 'Р’РєР»СЋС‡РµРЅРёРµ РџРЈ РІ РЎРћРџР” 0,22 (0,4) РєР’', '1.2.3', 4, 2),
+            ('1.2.3.6', 'Р’РєР»СЋС‡РµРЅРёРµ РџРЈ РІ РЎРћРџР” 6 (10) РєР’', '1.2.3', 4, 2),
+            ('1.2.3.7', 'Р’РєР»СЋС‡РµРЅРёРµ РџРЈ РІ РЎРћРџР” 35 РєР’', '1.2.3', 4, 2),
+            ('1.2.3.8', 'Р’РєР»СЋС‡РµРЅРёРµ РџРЈ РІ РЎРћРџР” 110 РєР’ Рё РІС‹С€Рµ', '1.2.3', 4, 2),
+            ('1.2.4', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ, РјРѕРґРµСЂРЅРёР·Р°С†РёСЏ РїСЂРѕС‡РёС… РћРЎ', '1.2', 3, 1),
+            ('1.2.4.1', 'Р РµРєРѕРЅСЃС‚СЂСѓРєС†РёСЏ РїСЂРѕС‡РёС… РћРЎ', '1.2.4', 4, 2),
+            ('1.2.4.2', 'РњРѕРґРµСЂРЅРёР·Р°С†РёСЏ РїСЂРѕС‡РёС… РћРЎ', '1.2.4', 4, 2),
+            ('1.3', 'РРЅРІРµСЃС‚РёС†РёРѕРЅРЅС‹Рµ РїСЂРѕРµРєС‚С‹, РѕР±СѓСЃР»РѕРІР»РµРЅРЅС‹Рµ СЃС…РµРјР°РјРё', '1', 2, 1),
+            ('1.3.1', 'РЎС…РµРјР° Рё РїСЂРѕРіСЂР°РјРјР° СЂР°Р·РІРёС‚РёСЏ Р•Р­РЎ', '1.3', 3, 2),
+            ('1.3.2', 'РЎС…РµРјР° Рё РїСЂРѕРіСЂР°РјРјР° СЃСѓР±СЉРµРєС‚Р° Р Р¤', '1.3', 3, 2),
+            ('1.4', 'РџСЂРѕС‡РµРµ РЅРѕРІРѕРµ СЃС‚СЂРѕРёС‚РµР»СЊСЃС‚РІРѕ', '1', 2, 2),
+            ('1.5', 'РџРѕРєСѓРїРєР° Р·РµРјРµР»СЊРЅС‹С… СѓС‡Р°СЃС‚РєРѕРІ', '1', 2, 2),
+            ('1.6', 'РџСЂРѕС‡РёРµ РёРЅРІРµСЃС‚РёС†РёРѕРЅРЅС‹Рµ РїСЂРѕРµРєС‚С‹', '1', 2, 2),
+        ]
+        for i, (code, name, parent_code, level, pal) in enumerate(nodes):
+            parent = HierarchyNode.objects.filter(code=parent_code).first() if parent_code else None
+            HierarchyNode.objects.get_or_create(
+                code=code,
+                defaults={'name': name, 'parent': parent, 'level': level,
+                          'project_assign_level': pal, 'order': i},
+            )
+
+        self.stdout.write(self.style.SUCCESS('РЎРїСЂР°РІРѕС‡РЅРёРєРё Рё РёРµСЂР°СЂС…РёСЏ Р·Р°РїРѕР»РЅРµРЅС‹.'))
+
+
+===== \core\management\commands\__init__.py =====
+
+
+===== \pkp_ipr\asgi.py =====
+"""
+ASGI config for pkp_ipr project.
+
+It exposes the ASGI callable as a module-level variable named ``application``.
+
+For more information on this file, see
+https://docs.djangoproject.com/en/6.1/howto/deployment/asgi/
+"""
+
+import os
+
+from django.core.asgi import get_asgi_application
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'pkp_ipr.settings')
+
+application = get_asgi_application()
+
+
+
+===== \pkp_ipr\settings.py =====
+"""Django settings РґР»СЏ РџРљРџ РРџР  РўРЎРћ (MVP, Р»РѕРєР°Р»СЊРЅР°СЏ РІРµСЂСЃРёСЏ)."""
+from pathlib import Path
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+
+SECRET_KEY = 'django-insecure-pkp-ipr-tso-mvp-local-only-change-in-prod'
+DEBUG = True
+ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
+
+INSTALLED_APPS = [
+    'django.contrib.admin',
+    'django.contrib.auth',
+    'django.contrib.contenttypes',
+    'django.contrib.sessions',
+    'django.contrib.messages',
+    'django.contrib.staticfiles',
+    'core',
+]
+
+MIDDLEWARE = [
+    'django.middleware.security.SecurityMiddleware',
+    'django.contrib.sessions.middleware.SessionMiddleware',
+    'django.middleware.common.CommonMiddleware',
+    'django.middleware.csrf.CsrfViewMiddleware',
+    'django.contrib.auth.middleware.AuthenticationMiddleware',
+    'django.contrib.messages.middleware.MessageMiddleware',
+]
+
+ROOT_URLCONF = 'pkp_ipr.urls'
+
+TEMPLATES = [
+    {
+        'BACKEND': 'django.template.backends.django.DjangoTemplates',
+        'DIRS': [BASE_DIR / 'templates'],
+        'APP_DIRS': True,
+        'OPTIONS': {
+            'context_processors': [
+                'django.template.context_processors.debug',
+                'django.template.context_processors.request',
+                'django.contrib.auth.context_processors.auth',
+                'django.contrib.messages.context_processors.messages',
+            ],
+        },
+    },
+]
+
+WSGI_APPLICATION = 'pkp_ipr.wsgi.application'
+
+DATABASES = {
+    'default': {
+        'ENGINE': 'django.db.backends.sqlite3',
+        'NAME': BASE_DIR / 'db.sqlite3',
+    }
+}
+
+LANGUAGE_CODE = 'ru-ru'
+TIME_ZONE = 'Europe/Moscow'
+USE_I18N = True
+USE_TZ = True
+
+STATIC_URL = 'static/'
+STATICFILES_DIRS = [BASE_DIR / 'static']
+
+DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+
+
+===== \pkp_ipr\urls.py =====
+from django.contrib import admin
+from django.urls import path, include
+
+urlpatterns = [
+    path('admin/', admin.site.urls),
+    path('', include('core.urls')),
+]
+
+
+===== \pkp_ipr\wsgi.py =====
+"""
+WSGI config for pkp_ipr project.
+
+It exposes the WSGI callable as a module-level variable named ``application``.
+
+For more information on this file, see
+https://docs.djangoproject.com/en/6.1/howto/deployment/wsgi/
+"""
+
+import os
+
+from django.core.wsgi import get_wsgi_application
+
+os.environ.setdefault('DJANGO_SETTINGS_MODULE', 'pkp_ipr.settings')
+
+application = get_wsgi_application()
+
+
+
+===== \pkp_ipr\__init__.py =====
+
+
+===== \templates\core\base.html =====
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>{% block title %}РџРљРџ РРџР  РўРЎРћ{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="brand">РџРљРџ РРџР  РўРЎРћ</div>
+        <nav class="menu">
+            <a href="/" class="menu-item {% if request.path == '/' %}active{% endif %}">Р“Р»Р°РІРЅР°СЏ</a>
+
+            <div class="menu-group">РЎРїСЂР°РІРѕС‡РЅРёРєРё</div>
+            <a href="/tso/" class="menu-item sub {% if request.path == '/tso/' %}active{% endif %}">РўРЎРћ</a>
+            <a href="/subjects/" class="menu-item sub {% if request.path == '/subjects/' %}active{% endif %}">РЎСѓР±СЉРµРєС‚С‹ Р Р¤</a>
+            <a href="/admin/core/status/" class="menu-item sub">РЎС‚Р°С‚СѓСЃС‹</a>
+            <a href="/admin/core/regform/" class="menu-item sub">Р РµРіР»Р°РјРµРЅС‚РЅС‹Рµ С„РѕСЂРјС‹</a>
+            <a href="/admin/core/hierarchynode/" class="menu-item sub">РРµСЂР°СЂС…РёСЏ РРџР </a>
+
+            <div class="menu-group">Р Р°Р±РѕС‚Р°</div>
+            
+            <a href="/ipr/" class="menu-item sub {% if request.path|slice:':5' == '/ipr/' %}active{% endif %}">Р’РµСЂСЃРёРё РРџР </a>
+            <a href="#" class="menu-item sub disabled">РџСЂРѕРІРµСЂРєРё (СЃРєРѕСЂРѕ)</a>
+
+            <div class="menu-footer">
+                <a href="/admin/" class="menu-item sub">РђРґРјРёРЅ-РїР°РЅРµР»СЊ</a>
+            </div>
+        </nav>
+    </aside>
+    <main class="content">
+        {% block content %}{% endblock %}
+    </main>
+</div>
+</body>
+</html>
+
+
+===== \templates\core\home.html =====
+{% extends "core/base.html" %}
+{% block title %}Р“Р»Р°РІРЅР°СЏ вЂ” РџРљРџ РРџР  РўРЎРћ{% endblock %}
+{% block content %}
+<h1>Р“Р»Р°РІРЅР°СЏ</h1>
+<p style="color:#666">MVP: СЃРїСЂР°РІРѕС‡РЅРёРєРё Рё РёРµСЂР°СЂС…РёСЏ РРџР . Р”Р°Р»РµРµ вЂ” РІРµСЂСЃРёРё РРџР , Р·Р°РіСЂСѓР·РєР° С„РѕСЂРј, РїСЂРѕРІРµСЂРєРё.</p>
+
+<div class="cards">
+    <div class="card"><div class="card-num">{{ tso_count }}</div><div>РўРЎРћ</div></div>
+    <div class="card"><div class="card-num">{{ subject_count }}</div><div>РЎСѓР±СЉРµРєС‚РѕРІ Р Р¤</div></div>
+    <div class="card"><div class="card-num">{{ status_count }}</div><div>РЎС‚Р°С‚СѓСЃРѕРІ</div></div>
+    <div class="card"><div class="card-num">{{ form_count }}</div><div>Р¤РѕСЂРј / Р»РёСЃС‚РѕРІ</div></div>
+    <div class="card"><div class="card-num">{{ hier_count }}</div><div>РЈР·Р»РѕРІ РёРµСЂР°СЂС…РёРё</div></div>
+    <div class="card"><div class="card-num">{{ ipr_count }}</div><div>Р’РµСЂСЃРёР№ РРџР </div></div>
+</div>
+
+<h2>Р§С‚Рѕ РґР°Р»СЊС€Рµ</h2>
+<ul>
+    <li><a href="/ipr/">Р’РµСЂСЃРёРё РРџР </a></li>
+    <li><a href="/admin/core/tso/">РЎРїСЂР°РІРѕС‡РЅРёРє РўРЎРћ</a></li>
+    <li><a href="/admin/core/subjectrf/">РЎРїСЂР°РІРѕС‡РЅРёРє В«РЎСѓР±СЉРµРєС‚С‹ Р Р¤В»</a></li>
+    <li><a href="/admin/core/status/">РЎРїСЂР°РІРѕС‡РЅРёРє В«РЎС‚Р°С‚СѓСЃС‹В»</a></li>
+    <li><a href="/admin/core/regform/">РЎРїСЂР°РІРѕС‡РЅРёРє В«Р РµРіР»Р°РјРµРЅС‚РЅС‹Рµ С„РѕСЂРјС‹В»</a></li>
+    <li><a href="/admin/core/hierarchynode/">РРµСЂР°СЂС…РёСЏ РРџР </a></li>
+</ul>
+{% endblock %}
+
+
+===== \templates\core\ipr_confirm_copy.html =====
+{% extends "core/base.html" %}
+{% block title %}РљРѕРїРёСЂРѕРІР°РЅРёРµ РІРµСЂСЃРёРё РРџР {% endblock %}
+{% block content %}
+<h1>РЎРѕР·РґР°С‚СЊ РєРѕРїРёСЋ РІРµСЂСЃРёРё РРџР ?</h1>
+
+<p>Р‘СѓРґРµС‚ СЃРѕР·РґР°РЅР° РЅРѕРІР°СЏ РІРµСЂСЃРёСЏ СЃРѕ СЃР»РµРґСѓСЋС‰РёРјРё РїР°СЂР°РјРµС‚СЂР°РјРё:</p>
+
+<table style="max-width:600px;margin-bottom:20px">
+    <tr><th style="width:180px">РСЃС‚РѕС‡РЅРёРє</th><td><strong>{{ obj.code }}</strong></td></tr>
+    <tr><th>РўРЎРћ</th><td>{{ obj.tso.short_name }}</td></tr>
+    <tr><th>РЎСѓР±СЉРµРєС‚ Р Р¤</th><td>{{ obj.subject_rf.name }}</td></tr>
+    <tr><th>Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ</th><td>{{ obj.year_disclosure }}</td></tr>
+    <tr><th>РџРµСЂРёРѕРґ</th><td>{{ obj.year_start }}вЂ“{{ obj.year_end }}</td></tr>
+</table>
+
+<p style="color:#666">
+    РљРѕРїРёСЏ РїРѕР»СѓС‡РёС‚:
+    <ul style="color:#666">
+        <li>РЅРѕРІС‹Р№ РїРѕСЂСЏРґРєРѕРІС‹Р№ РЅРѕРјРµСЂ РІРµСЂСЃРёРё (Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё);</li>
+        <li>РєРѕРґ, РїРµСЂРµСЃС‡РёС‚Р°РЅРЅС‹Р№ РїРѕ С„РѕСЂРјСѓР»Рµ;</li>
+        <li>СЃС‚Р°С‚СѓСЃ В«РІ СЂР°Р±РѕС‚РµВ»;</li>
+        <li>С„Р»Р°Рі В«СѓС‚РІРµСЂР¶РґС‘РЅРЅР°СЏВ» вЂ” СЃРЅСЏС‚;</li>
+        <li>РїСЂРёРєР°Р· РѕР± СѓС‚РІРµСЂР¶РґРµРЅРёРё вЂ” РЅРµ РїРµСЂРµРЅРѕСЃРёС‚СЃСЏ.</li>
+    </ul>
+</p>
+
+<form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn">Р”Р°, СЃРѕР·РґР°С‚СЊ РєРѕРїРёСЋ</button>
+    <a href="{% url 'ipr_list' %}" class="btn btn-secondary">РћС‚РјРµРЅР°</a>
+</form>
+{% endblock %}
+
+
+===== \templates\core\ipr_confirm_delete.html =====
+{% extends "core/base.html" %}
+{% block title %}РЈРґР°Р»РµРЅРёРµ РІРµСЂСЃРёРё РРџР {% endblock %}
+{% block content %}
+<h1>РЈРґР°Р»РёС‚СЊ РІРµСЂСЃРёСЋ РРџР ?</h1>
+
+<p>Р’С‹ СЃРѕР±РёСЂР°РµС‚РµСЃСЊ СѓРґР°Р»РёС‚СЊ РІРµСЂСЃРёСЋ:</p>
+
+<table style="max-width:600px;margin-bottom:20px">
+    <tr><th style="width:180px">РљРѕРґ РРџР </th><td><strong>{{ obj.code }}</strong></td></tr>
+    <tr><th>РўРЎРћ</th><td>{{ obj.tso.short_name }}</td></tr>
+    <tr><th>Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ</th><td>{{ obj.year_disclosure }}</td></tr>
+</table>
+
+<p style="color:#c0392b">
+    <strong>Р’РЅРёРјР°РЅРёРµ:</strong> РґРµР№СЃС‚РІРёРµ РЅРµРѕР±СЂР°С‚РёРјРѕ.
+</p>
+
+<form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-danger">Р”Р°, СѓРґР°Р»РёС‚СЊ</button>
+    <a href="{% url 'ipr_list' %}" class="btn btn-secondary">РћС‚РјРµРЅР°</a>
+</form>
+{% endblock %}
+
+
+===== \templates\core\ipr_detail.html =====
+{% extends "core/base.html" %}
+{% block title %}Р’РµСЂСЃРёСЏ РРџР  {{ obj.code }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'ipr_list' %}">в†ђ Рљ СЃРїРёСЃРєСѓ РІРµСЂСЃРёР№</a></p>
+<h1>РРџР : {{ obj.code }}</h1>
+
+<div style="margin: 12px 0 20px 0">
+    <a href="{% url 'ipr_edit' obj.pk %}" class="btn">Р РµРґР°РєС‚РёСЂРѕРІР°С‚СЊ</a>
+    <a href="{% url 'ipr_copy' obj.pk %}" class="btn btn-secondary">РљРѕРїРёСЂРѕРІР°С‚СЊ</a>
+    <a href="{% url 'ipr_delete' obj.pk %}" class="btn btn-danger">РЈРґР°Р»РёС‚СЊ</a>
+    <a href="{% url 'project_list' obj.pk %}" class="btn" style="background:#16a085">
+        РџСЂРѕРµРєС‚С‹ ({{ projects_count }})
+    </a>
+</div>
+
+<table style="margin-top:12px">
+    <tr><th style="width:280px">РўРЎРћ</th><td>{{ obj.tso.full_name }}</td></tr>
+    <tr><th>РЎСѓР±СЉРµРєС‚ Р Р¤</th><td>{{ obj.subject_rf.name }}</td></tr>
+    <tr><th>РџРµСЂРёРѕРґ РРџР </th><td>{{ obj.year_start }} вЂ” {{ obj.year_end }}</td></tr>
+    <tr><th>Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ</th><td>{{ obj.year_disclosure }}</td></tr>
+    <tr><th>РќРѕРјРµСЂ РІРµСЂСЃРёРё</th><td>{{ obj.version_number }}</td></tr>
+    <tr><th>РўРёРї РґРѕРєСѓРјРµРЅС‚Р°</th><td>{{ obj.get_doc_type_display|default:"вЂ”" }}</td></tr>
+    <tr><th>РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ РІРµСЂСЃРёСЏ</th><td>{% if obj.is_approved %}вњ… Р”Р°{% else %}РќРµС‚{% endif %}</td></tr>
+    <tr><th>РџСЂРёРєР°Р·</th><td>{% if obj.order_number %}в„– {{ obj.order_number }} РѕС‚ {{ obj.order_date|date:"d.m.Y" }}{% else %}вЂ”{% endif %}</td></tr>
+    <tr><th>РЎС‚Р°С‚СѓСЃ</th><td>{{ obj.status.name|default:"вЂ”" }}</td></tr>
+    <tr><th>Р”Р»СЏ СЃСЂР°РІРЅРµРЅРёСЏ (СѓС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ)</th><td>{{ obj.comparison_approved.code|default:"вЂ”" }}</td></tr>
+    <tr><th>Р”Р»СЏ СЃСЂР°РІРЅРµРЅРёСЏ (РїСЂРµРґС‹РґСѓС‰Р°СЏ)</th><td>{{ obj.comparison_previous.code|default:"вЂ”" }}</td></tr>
+    <tr><th>Р”Р°С‚Р° РїСѓР±Р»РёРєР°С†РёРё</th><td>{{ obj.publication_date|date:"d.m.Y"|default:"вЂ”" }}</td></tr>
+    <tr><th>РџР»Р°РЅРѕРІР°СЏ РґР°С‚Р° РїСЂРѕРІРµСЂРєРё</th><td>{{ obj.planned_check_date|date:"d.m.Y"|default:"вЂ”" }}</td></tr>
+    <tr><th>Р¤Р°РєС‚РёС‡РµСЃРєР°СЏ РґР°С‚Р° РїСЂРѕРІРµСЂРєРё</th><td>{{ obj.actual_check_date|date:"d.m.Y"|default:"вЂ”" }}</td></tr>
+    <tr><th>РџСЂРёРјРµС‡Р°РЅРёРµ</th><td>{{ obj.note|default:"вЂ”"|linebreaksbr }}</td></tr>
+    <tr><th>РЎРѕР·РґР°РЅР°</th><td>{{ obj.created_at|date:"d.m.Y H:i" }}</td></tr>
+</table>
+
+<p style="margin-top:16px;color:#888">
+    Р”Р°Р»СЊРЅРµР№С€РёРµ СЂР°Р·РґРµР»С‹ (РїСЂРѕРµРєС‚С‹, Р·Р°РіСЂСѓР·РєР° С„РѕСЂРј, РїСЂРѕРІРµСЂРєРё) вЂ” РЅР° СЃР»РµРґСѓСЋС‰РёС… С€Р°РіР°С….
+</p>
+{% endblock %}
+
+
+===== \templates\core\ipr_form.html =====
+{% extends "core/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+
+{% if form.non_field_errors %}
+<div class="alert alert-error">
+    {{ form.non_field_errors }}
+</div>
+{% endif %}
+
+<form method="post" class="form">
+    {% csrf_token %}
+
+    <h2>РћСЃРЅРѕРІРЅС‹Рµ РґР°РЅРЅС‹Рµ</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.tso.label }}</label>{{ form.tso }}
+            {% if form.tso.errors %}<div class="error">{{ form.tso.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.subject_rf.label }}</label>{{ form.subject_rf }}
+            {% if form.subject_rf.errors %}<div class="error">{{ form.subject_rf.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_start.label }}</label>{{ form.year_start }}
+            {% if form.year_start.errors %}<div class="error">{{ form.year_start.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_end.label }}</label>{{ form.year_end }}
+            {% if form.year_end.errors %}<div class="error">{{ form.year_end.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_disclosure.label }}</label>{{ form.year_disclosure }}
+            {% if form.year_disclosure.errors %}<div class="error">{{ form.year_disclosure.errors }}</div>{% endif %}
+        </div>
+    </div>
+
+    <h2>РџСЂРёРєР°Р· РѕР± СѓС‚РІРµСЂР¶РґРµРЅРёРё</h2>
+    <div class="form-grid">
+        <div class="form-row checkbox">
+            {{ form.is_approved }}
+            <label for="{{ form.is_approved.id_for_label }}">{{ form.is_approved.label }}</label>
+        </div>
+        <div class="form-row">
+            <label>{{ form.order_number.label }}</label>{{ form.order_number }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.order_date.label }}</label>{{ form.order_date }}
+        </div>
+    </div>
+
+    <h2>Р’РµСЂСЃРёРё РґР»СЏ СЃСЂР°РІРЅРµРЅРёСЏ</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.comparison_approved.label }}</label>
+            {{ form.comparison_approved }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.comparison_previous.label }}</label>
+            {{ form.comparison_previous }}
+        </div>
+    </div>
+
+    <h2>Р”Р°С‚С‹ РїСЂРѕРІРµСЂРєРё</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.publication_date.label }}</label>{{ form.publication_date }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.planned_check_date.label }}</label>{{ form.planned_check_date }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.actual_check_date.label }}</label>{{ form.actual_check_date }}
+        </div>
+    </div>
+
+    <h2>РџСЂРёРјРµС‡Р°РЅРёРµ</h2>
+    <div class="form-row">
+        {{ form.note }}
+    </div>
+
+    <div style="margin-top:24px">
+        <button type="submit" class="btn">{% if is_edit %}РЎРѕС…СЂР°РЅРёС‚СЊ{% else %}РЎРѕР·РґР°С‚СЊ{% endif %}</button>
+        <a href="{% url 'ipr_list' %}" class="btn btn-secondary">РћС‚РјРµРЅР°</a>
+    </div>
+</form>
+{% endblock %}
+
+
+===== \templates\core\ipr_list.html =====
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Р’РµСЂСЃРёРё РРџР {% endblock %}
+{% block content %}
+<h1>Р’РµСЂСЃРёРё РРџР </h1>
+<p style="color:#666">РљР°Р¶РґР°СЏ РёС‚РµСЂР°С†РёСЏ РїСЂРѕРІРµСЂРєРё вЂ” РЅРѕРІР°СЏ РІРµСЂСЃРёСЏ СЃ РїРѕСЂСЏРґРєРѕРІС‹Рј РЅРѕРјРµСЂРѕРј.</p>
+<a href="{% url 'ipr_create' %}" class="btn">+ РЎРѕР·РґР°С‚СЊ РІРµСЂСЃРёСЋ РРџР </a>
+
+<form method="get" class="table-toolbar" id="filter-form">
+    <input type="text" name="q" value="{{ filter_q }}" placeholder="РџРѕРёСЃРє РїРѕ РєРѕРґСѓ, РўРЎРћ, СЃСѓР±СЉРµРєС‚СѓвЂ¦">
+
+    <select name="tso">
+        <option value="">Р’СЃРµ РўРЎРћ</option>
+        {% for t in tso_options %}
+            <option value="{{ t.pk }}" {% if filter_tso == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.short_name }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="status">
+        <option value="">Р’СЃРµ СЃС‚Р°С‚СѓСЃС‹</option>
+        {% for s in status_options %}
+            <option value="{{ s.pk }}" {% if filter_status == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="year">
+        <option value="">Р’СЃРµ РіРѕРґС‹</option>
+        {% for y in year_options %}
+            <option value="{{ y }}" {% if filter_year == y|stringformat:"s" %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="approved">
+        <option value="">РЈС‚РІ.: РІСЃРµ</option>
+        <option value="1" {% if filter_approved == "1" %}selected{% endif %}>РўРѕР»СЊРєРѕ СѓС‚РІРµСЂР¶РґС‘РЅРЅС‹Рµ</option>
+        <option value="0" {% if filter_approved == "0" %}selected{% endif %}>РўРѕР»СЊРєРѕ РЅРµСѓС‚РІРµСЂР¶РґС‘РЅРЅС‹Рµ</option>
+    </select>
+
+    <button type="submit" class="btn">РџСЂРёРјРµРЅРёС‚СЊ</button>
+    <a href="{% url 'ipr_list' %}" class="btn-link">РЎР±СЂРѕСЃРёС‚СЊ</a>
+
+    <span class="spacer"></span>
+
+    <button type="button" class="btn btn-secondary"
+            data-tt-settings="ipr_list">вљ™ РќР°СЃС‚СЂРѕРёС‚СЊ СЃС‚РѕР»Р±С†С‹</button>
+    <button type="button" class="btn"
+            data-tt-export="ipr_list"
+            data-tt-export-url="{% url 'ipr_export' %}">в¬‡ Р­РєСЃРїРѕСЂС‚ РІ Excel</button>
+</form>
+
+<table data-table-tools data-table-id="ipr_list">
+    <thead>
+        <tr>
+            <th data-col="code"      data-sortable="code"      data-label="РљРѕРґ РРџР ">РљРѕРґ РРџР </th>
+            <th data-col="tso"       data-sortable="tso"       data-label="РўРЎРћ">РўРЎРћ</th>
+            <th data-col="subject"   data-sortable="subject"   data-label="РЎСѓР±СЉРµРєС‚ Р Р¤">РЎСѓР±СЉРµРєС‚ Р Р¤</th>
+            <th data-col="period"    data-sortable="period"    data-label="РџРµСЂРёРѕРґ">РџРµСЂРёРѕРґ</th>
+            <th data-col="year"      data-sortable="year"      data-label="Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ">Р“РѕРґ СЂР°СЃРєСЂС‹С‚РёСЏ</th>
+            <th data-col="version"   data-sortable="version"   data-label="Р’РµСЂСЃРёСЏ">Р’РµСЂСЃРёСЏ</th>
+            <th data-col="approved"  data-sortable="approved"  data-label="РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ">РЈС‚РІРµСЂР¶РґС‘РЅРЅР°СЏ</th>
+            <th data-col="order"                              data-label="РџСЂРёРєР°Р·">РџСЂРёРєР°Р·</th>
+            <th data-col="status"    data-sortable="status"    data-label="РЎС‚Р°С‚СѓСЃ">РЎС‚Р°С‚СѓСЃ</th>
+            <th data-col="planned"   data-sortable="planned"   data-label="РџР»Р°РЅРѕРІР°СЏ РїСЂРѕРІРµСЂРєР°">РџР»Р°РЅРѕРІР°СЏ РїСЂРѕРІРµСЂРєР°</th>
+            <th data-col="actual"    data-sortable="actual"    data-label="Р¤Р°РєС‚РёС‡РµСЃРєР°СЏ РїСЂРѕРІРµСЂРєР°">Р¤Р°РєС‚РёС‡РµСЃРєР°СЏ РїСЂРѕРІРµСЂРєР°</th>
+            <th data-col="published" data-sortable="published" data-label="Р”Р°С‚Р° РїСѓР±Р»РёРєР°С†РёРё">Р”Р°С‚Р° РїСѓР±Р»РёРєР°С†РёРё</th>
+            <th data-col="created"   data-sortable="created"   data-label="РЎРѕР·РґР°РЅР°">РЎРѕР·РґР°РЅР°</th>
+            <th data-col="updated"   data-sortable="updated"   data-label="РР·РјРµРЅРµРЅР°">РР·РјРµРЅРµРЅР°</th>
+            <th data-col="actions"                            data-label="Р”РµР№СЃС‚РІРёСЏ">Р”РµР№СЃС‚РІРёСЏ</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td data-col="code"><strong>{{ item.code }}</strong></td>
+            <td data-col="tso">{{ item.tso.short_name }}</td>
+            <td data-col="subject">{{ item.subject_rf.name }}</td>
+            <td data-col="period">{{ item.year_start }}вЂ“{{ item.year_end }}</td>
+            <td data-col="year">{{ item.year_disclosure }}</td>
+            <td data-col="version">{{ item.version_number }}</td>
+            <td data-col="approved">{% if item.is_approved %}вњ…{% else %}вЂ”{% endif %}</td>
+            <td data-col="order">
+                {% if item.order_number %}в„– {{ item.order_number }} РѕС‚ {{ item.order_date|date:"d.m.Y" }}{% else %}вЂ”{% endif %}
+            </td>
+            <td data-col="status">{{ item.status.name|default:"вЂ”" }}</td>
+            <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"вЂ”" }}</td>
+            <td data-col="actual">{{ item.actual_check_date|date:"d.m.Y"|default:"вЂ”" }}</td>
+            <td data-col="published">{{ item.publication_date|date:"d.m.Y"|default:"вЂ”" }}</td>
+            <td data-col="created">{{ item.created_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="updated">{{ item.updated_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="actions" style="white-space:nowrap">
+                <a href="{% url 'ipr_detail' item.pk %}">РћС‚РєСЂС‹С‚СЊ</a> В·
+                <a href="{% url 'ipr_copy' item.pk %}">РљРѕРїРёСЂРѕРІР°С‚СЊ</a> В·
+                <a href="{% url 'ipr_edit' item.pk %}">Р РµРґ.</a> В·
+                <a href="{% url 'ipr_delete' item.pk %}" style="color:#c0392b">РЈРґР°Р».</a>
+            </td>
+        </tr>
+        {% empty %}
+        <tr>
+            <td colspan="15" style="text-align:center;color:#999;padding:32px">
+                {% if filter_q or filter_tso or filter_status or filter_year or filter_approved %}
+                    РџРѕ С„РёР»СЊС‚СЂР°Рј РЅРёС‡РµРіРѕ РЅРµ РЅР°Р№РґРµРЅРѕ. <a href="{% url 'ipr_list' %}">РЎР±СЂРѕСЃРёС‚СЊ С„РёР»СЊС‚СЂС‹</a>
+                {% else %}
+                    Р’РµСЂСЃРёР№ РРџР  РїРѕРєР° РЅРµС‚. РЎРѕР·РґР°Р№С‚Рµ РїРµСЂРІСѓСЋ.
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<script>
+    (function () {
+        const key = 'tt_prefs_ipr_list';
+        if (!localStorage.getItem(key)) {
+            localStorage.setItem(key, JSON.stringify({
+                hidden: ['actual', 'published', 'updated'],
+                order: []
+            }));
+        }
+    })();
+</script>
+
+<script src="{% static 'js/table_tools.js' %}"></script>
+{% endblock %}
+
+
+===== \templates\core\project_confirm_delete.html =====
+{% extends "core/base.html" %}
+{% block title %}РЈРґР°Р»РµРЅРёРµ РїСЂРѕРµРєС‚Р°{% endblock %}
+{% block content %}
+<h1>РЈРґР°Р»РёС‚СЊ РїСЂРѕРµРєС‚?</h1>
+
+<p>Р’С‹ СЃРѕР±РёСЂР°РµС‚РµСЃСЊ СѓРґР°Р»РёС‚СЊ РїСЂРѕРµРєС‚ РёР· РІРµСЂСЃРёРё РРџР  <strong>{{ ipr.code }}</strong>:</p>
+
+<table style="max-width:700px;margin-bottom:20px">
+    <tr><th style="width:180px">РљРѕРґ РІРµСЂСЃРёРё</th><td><strong>{{ obj.code }}</strong></td></tr>
+    <tr><th>ID РїСЂРѕРµРєС‚Р°</th><td>{{ obj.project.project_code }}</td></tr>
+    <tr><th>РќР°РёРјРµРЅРѕРІР°РЅРёРµ</th><td>{{ obj.name }}</td></tr>
+</table>
+
+<p style="color:#c0392b"><strong>Р’РЅРёРјР°РЅРёРµ:</strong> РґРµР№СЃС‚РІРёРµ РЅРµРѕР±СЂР°С‚РёРјРѕ.</p>
+
+<form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn btn-danger">Р”Р°, СѓРґР°Р»РёС‚СЊ</button>
+    <a href="{% url 'project_list' ipr.pk %}" class="btn btn-secondary">РћС‚РјРµРЅР°</a>
+</form>
+{% endblock %}
+
+
+===== \templates\core\project_form.html =====
+{% extends "core/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'project_list' ipr.pk %}">в†ђ Рљ СЃРїРёСЃРєСѓ РїСЂРѕРµРєС‚РѕРІ</a></p>
+<h1>{{ title }}</h1>
+<p style="color:#666">Р’РµСЂСЃРёСЏ РРџР : {{ ipr.code }}</p>
+
+{% if form.non_field_errors %}
+<div class="alert alert-error">{{ form.non_field_errors }}</div>
+{% endif %}
+
+<form method="post" class="form">
+    {% csrf_token %}
+
+    <h2>РџСЂРѕРµРєС‚</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.project_code.label }}</label>{{ form.project_code }}
+            {% if form.project_code.errors %}<div class="error">{{ form.project_code.errors }}</div>{% endif %}
+            <small style="color:#888">{{ form.project_code.help_text }}</small>
+        </div>
+        <div class="form-row" style="grid-column: span 2;">
+            <label>{{ form.name.label }}</label>{{ form.name }}
+            {% if form.name.errors %}<div class="error">{{ form.name.errors }}</div>{% endif %}
+        </div>
+    </div>
+
+    <h2>РРµСЂР°СЂС…РёСЏ Рё СЃС‚Р°РґРёСЏ</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.hierarchy_code.label }}</label>{{ form.hierarchy_code }}
+            {% if form.hierarchy_code.errors %}<div class="error">{{ form.hierarchy_code.errors }}</div>{% endif %}
+            <small style="color:#888">
+                Р’РІРµРґРёС‚Рµ РЅРѕРјРµСЂ РіСЂСѓРїРїС‹. РЎРёСЃС‚РµРјР° РЅР°Р№РґС‘С‚ СѓР·РµР» РІ СЃРїСЂР°РІРѕС‡РЅРёРєРµ Р°РІС‚РѕРјР°С‚РёС‡РµСЃРєРё.
+                Р•СЃР»Рё РЅРµ РЅР°Р№РґС‘С‚ вЂ” РїСЂРѕРµРєС‚ СЃРѕС…СЂР°РЅРёС‚СЃСЏ СЃ РїРѕРјРµС‚РєРѕР№ В«РЅРµ РЅР°Р№РґРµРЅВ», РЅР°Р·РЅР°С‡РёС‚Рµ РїРѕР·Р¶Рµ.
+            </small>
+        </div>
+        <div class="form-row">
+            <label>{{ form.stage.label }}</label>{{ form.stage }}
+        </div>
+    </div>
+
+    <h2>Р“РѕРґС‹</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.year_start.label }}</label>{{ form.year_start }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_end.label }}</label>{{ form.year_end }}
+        </div>
+    </div>
+
+    <div style="margin-top:24px">
+        <button type="submit" class="btn">{% if is_edit %}РЎРѕС…СЂР°РЅРёС‚СЊ{% else %}РЎРѕР·РґР°С‚СЊ{% endif %}</button>
+        <a href="{% url 'project_list' ipr.pk %}" class="btn btn-secondary">РћС‚РјРµРЅР°</a>
+    </div>
+</form>
+{% endblock %}
+
+
+===== \templates\core\project_list.html =====
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}РџСЂРѕРµРєС‚С‹ РРџР  {{ ipr.code }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'ipr_detail' ipr.pk %}">в†ђ Рљ РєР°СЂС‚РѕС‡РєРµ РРџР </a></p>
+<h1>РџСЂРѕРµРєС‚С‹ РРџР : {{ ipr.code }}</h1>
+<p style="color:#666">
+    РўРЎРћ: {{ ipr.tso.short_name }} В· РЎСѓР±СЉРµРєС‚: {{ ipr.subject_rf.name }} В·
+    РџРµСЂРёРѕРґ: {{ ipr.year_start }}вЂ“{{ ipr.year_end }}
+</p>
+
+<a href="{% url 'project_create' ipr.pk %}" class="btn">+ РЎРѕР·РґР°С‚СЊ РїСЂРѕРµРєС‚</a>
+
+<form method="get" class="table-toolbar">
+    <input type="text" name="q" value="{{ filter_q }}" placeholder="РџРѕРёСЃРє РїРѕ РєРѕРґСѓ РёР»Рё РЅР°Р·РІР°РЅРёСЋвЂ¦">
+
+    <select name="node">
+        <option value="">Р’СЃРµ СѓР·Р»С‹ РёРµСЂР°СЂС…РёРё</option>
+        {% for n in node_options %}
+            <option value="{{ n.pk }}" {% if filter_node == n.pk|stringformat:"s" %}selected{% endif %}>
+                {{ n.code }} вЂ” {{ n.name|truncatechars:50 }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <select name="stage">
+        <option value="">Р’СЃРµ СЃС‚Р°РґРёРё</option>
+        {% for s_code, s_name in stage_choices %}
+            {% if s_code %}
+            <option value="{{ s_code }}" {% if filter_stage == s_code %}selected{% endif %}>{{ s_name }}</option>
+            {% endif %}
+        {% endfor %}
+    </select>
+
+    <label style="font-size:13px;color:#555;display:flex;align-items:center;gap:4px">
+        <input type="checkbox" name="no_node" value="1" {% if filter_no_node == '1' %}checked{% endif %}>
+        РўРѕР»СЊРєРѕ Р±РµР· СѓР·Р»Р°
+    </label>
+
+    <button type="submit" class="btn">РџСЂРёРјРµРЅРёС‚СЊ</button>
+    <a href="{% url 'project_list' ipr.pk %}" class="btn-link">РЎР±СЂРѕСЃРёС‚СЊ</a>
+
+    <span class="spacer"></span>
+
+    <button type="button" class="btn btn-secondary"
+            data-tt-settings="project_list">вљ™ РќР°СЃС‚СЂРѕРёС‚СЊ СЃС‚РѕР»Р±С†С‹</button>
+    <button type="button" class="btn"
+            data-tt-export="project_list"
+            data-tt-export-url="{% url 'project_export' ipr.pk %}">в¬‡ Р­РєСЃРїРѕСЂС‚ РІ Excel</button>
+</form>
+
+<table data-table-tools data-table-id="project_list">
+    <thead>
+        <tr>
+            <th data-col="code"           data-sortable="code"           data-label="РљРѕРґ РІРµСЂСЃРёРё">РљРѕРґ РІРµСЂСЃРёРё</th>
+            <th data-col="project_code"   data-sortable="project_code"   data-label="ID РїСЂРѕРµРєС‚Р°">ID РїСЂРѕРµРєС‚Р°</th>
+            <th data-col="name"           data-sortable="name"           data-label="РќР°РёРјРµРЅРѕРІР°РЅРёРµ">РќР°РёРјРµРЅРѕРІР°РЅРёРµ</th>
+            <th data-col="hierarchy_code"                                data-label="РљРѕРґ СѓР·Р»Р° (С„РѕСЂРјР°)">РљРѕРґ СѓР·Р»Р° (С„РѕСЂРјР°)</th>
+            <th data-col="hierarchy"      data-sortable="hierarchy"      data-label="РЈР·РµР» РёРµСЂР°СЂС…РёРё (СЃРїСЂР°РІ.)">РЈР·РµР» РёРµСЂР°СЂС…РёРё (СЃРїСЂР°РІ.)</th>
+            <th data-col="hierarchy_status"                              data-label="РЎС‚Р°С‚СѓСЃ СѓР·Р»Р°">РЎС‚Р°С‚СѓСЃ СѓР·Р»Р°</th>
+            <th data-col="stage"          data-sortable="stage"          data-label="РЎС‚Р°РґРёСЏ">РЎС‚Р°РґРёСЏ</th>
+            <th data-col="year_start"     data-sortable="year_start"     data-label="Р“РѕРґ РЅР°С‡Р°Р»Р°">Р“РѕРґ РЅР°С‡Р°Р»Р°</th>
+            <th data-col="year_end"       data-sortable="year_end"       data-label="Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ">Р“РѕРґ РѕРєРѕРЅС‡Р°РЅРёСЏ</th>
+            <th data-col="created"        data-sortable="created"        data-label="РЎРѕР·РґР°РЅ">РЎРѕР·РґР°РЅ</th>
+            <th data-col="updated"        data-sortable="updated"        data-label="РР·РјРµРЅС‘РЅ">РР·РјРµРЅС‘РЅ</th>
+            <th data-col="actions"                                       data-label="Р”РµР№СЃС‚РІРёСЏ">Р”РµР№СЃС‚РІРёСЏ</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td data-col="code"><strong>{{ item.code }}</strong></td>
+            <td data-col="project_code">{{ item.project.project_code }}</td>
+            <td data-col="name">{{ item.name }}</td>
+            <td data-col="hierarchy_code">{{ item.hierarchy_code|default:"вЂ”" }}</td>
+            <td data-col="hierarchy">
+                {% if item.hierarchy_node %}
+                    {{ item.hierarchy_node.code }} вЂ” {{ item.hierarchy_node.name|truncatechars:50 }}
+                {% else %}вЂ”{% endif %}
+            </td>
+            <td data-col="hierarchy_status">
+                {% if item.hierarchy_status == 'ok' %}
+                    <span style="color:#27ae60">вњ“ РћРљ</span>
+                {% elif item.hierarchy_status == 'not_found' %}
+                    <span style="color:#e67e22">вљ  РЅРµ РЅР°Р№РґРµРЅ РІ СЃРїСЂР°РІРѕС‡РЅРёРєРµ</span>
+                {% elif item.hierarchy_status == 'wrong_level' %}
+                    <span style="color:#c0392b">вњ— РЅРµРІРµСЂРЅС‹Р№ СѓСЂРѕРІРµРЅСЊ СѓР·Р»Р°</span>
+                {% else %}вЂ”{% endif %}
+            </td>
+            <td data-col="stage">{{ item.get_stage_display|default:"вЂ”" }}</td>
+            <td data-col="year_start">{{ item.year_start|default:"вЂ”" }}</td>
+            <td data-col="year_end">{{ item.year_end|default:"вЂ”" }}</td>
+            <td data-col="created">{{ item.created_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="updated">{{ item.updated_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="actions" style="white-space:nowrap">
+                <a href="{% url 'project_edit' ipr.pk item.pk %}">Р РµРґ.</a> В·
+                <a href="{% url 'project_delete' ipr.pk item.pk %}" style="color:#c0392b">РЈРґР°Р».</a>
+            </td>
+        </tr>
+        {% empty %}
+        <tr>
+            <td colspan="12" style="text-align:center;color:#999;padding:32px">
+                {% if filter_q or filter_node or filter_stage or filter_no_node %}
+                    РџРѕ С„РёР»СЊС‚СЂР°Рј РЅРёС‡РµРіРѕ РЅРµ РЅР°Р№РґРµРЅРѕ.
+                    <a href="{% url 'project_list' ipr.pk %}">РЎР±СЂРѕСЃРёС‚СЊ</a>
+                {% else %}
+                    Р’ СЌС‚РѕР№ РІРµСЂСЃРёРё РРџР  РїРѕРєР° РЅРµС‚ РїСЂРѕРµРєС‚РѕРІ. РЎРѕР·РґР°Р№С‚Рµ РїРµСЂРІС‹Р№.
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<script src="{% static 'js/table_tools.js' %}"></script>
+{% endblock %}
+
+
+===== \templates\core\subject_list.html =====
+{% extends "core/base.html" %}
+{% block title %}РЎСѓР±СЉРµРєС‚С‹ Р Р¤{% endblock %}
+{% block content %}
+<h1>РЎСѓР±СЉРµРєС‚С‹ Р Р¤</h1>
+<table>
+    <thead><tr><th>РљРѕРґ</th><th>РќР°РёРјРµРЅРѕРІР°РЅРёРµ</th></tr></thead>
+    <tbody>
+        {% for item in items %}
+        <tr><td>{{ item.code }}</td><td>{{ item.name }}</td></tr>
+        {% empty %}
+        <tr><td colspan="2" style="text-align:center;color:#999">РќРµС‚ Р·Р°РїРёСЃРµР№.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}
+
+
+===== \templates\core\tso_list.html =====
+{% extends "core/base.html" %}
+{% block title %}РЎРїСЂР°РІРѕС‡РЅРёРє РўРЎРћ{% endblock %}
+{% block content %}
+<h1>РЎРїСЂР°РІРѕС‡РЅРёРє РўРЎРћ</h1>
+<table>
+    <thead><tr><th>РђР±Р±СЂРµРІРёР°С‚СѓСЂР°</th><th>РљСЂР°С‚РєРѕРµ</th><th>РџРѕР»РЅРѕРµ</th><th>Р•Р“Р Рќ</th></tr></thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td>{{ item.abbreviation }}</td>
+            <td>{{ item.short_name }}</td>
+            <td>{{ item.full_name }}</td>
+            <td>{{ item.egru }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" style="text-align:center;color:#999">РќРµС‚ Р·Р°РїРёСЃРµР№.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

@@ -6,6 +6,7 @@ html, body {
 }
 .layout { display: flex; min-height: 100vh; }
 
+/* === БОКОВИК === */
 .sidebar {
     width: 240px; flex-shrink: 0;
     background: #2c3e50; color: #ecf0f1;
@@ -18,33 +19,74 @@ html, body {
     border-bottom: 1px solid #34495e; margin-bottom: 8px;
 }
 .menu { flex: 1; display: flex; flex-direction: column; }
+
 .menu-item {
-    color: #bdc3c7; text-decoration: none;
-    padding: 8px 20px; font-size: 14px;
+    display: flex; /* Выстраиваем иконку и текст в строку */
+    align-items: center;
+    white-space: nowrap; /* Запрещаем перенос текста на новую строку */
+    overflow: hidden; /* Скрываем то, что не помещается */
+    text-overflow: ellipsis; /* Добавляем троеточие, если текст слишком длинный */
+    
+    color: #bdc3c7; 
+    text-decoration: none;
+    padding: 8px 20px; 
+    font-size: 14px;
     border-left: 3px solid transparent;
+}
+
+/* Чуть уменьшим отступ для подпунктов, чтобы текст помещался */
+.menu-item.sub { 
+    padding-left: 20px; 
+    font-size: 13px; 
+}
+
+/* Выравниваем иконки внутри ссылок */
+.menu-item i {
+    margin-right: 8px;
+    font-size: 15px;
+    flex-shrink: 0; /* Запрещаем иконке сжиматься */
 }
 .menu-item:hover { background: #34495e; color: #ecf0f1; text-decoration: none; }
 .menu-item.active { background: #34495e; color: #fff; border-left-color: #3498db; }
 .menu-item.sub { padding-left: 32px; font-size: 13px; }
 .menu-item.disabled { color: #7f8c8d; cursor: not-allowed; }
 .menu-item.disabled:hover { background: transparent; }
+
 .menu-group {
     padding: 16px 20px 6px 20px;
     font-size: 11px; text-transform: uppercase;
     letter-spacing: .5px; color: #7f8c8d;
 }
+/* Сворачиваемые блоки */
+.menu-group.collapsible {
+    cursor: pointer; display: flex; justify-content: space-between;
+    align-items: center; transition: background 0.2s;
+.menu-group.collapsible span {
+    display: flex;
+    align-items: center;
+    gap: 8px; /* Расстояние между иконкой и текстом */
+}
+}
+
+.menu-group.collapsible:hover { background: #34495e; color: #ecf0f1; }
+.menu-group .arrow { font-size: 12px; transition: transform 0.2s; }
+.menu-item i, .menu-group i { margin-right: 8px; font-size: 15px; }
+
 .menu-footer { margin-top: auto; border-top: 1px solid #34495e; padding-top: 8px; }
 
+/* === КОНТЕНТ === */
 .content { flex: 1; padding: 24px 32px; max-width: calc(100vw - 240px); }
 h1 { font-size: 22px; margin: 0 0 12px 0; }
 h2 { font-size: 17px; margin-top: 28px; }
-a { color: #2980b9; }
+a { color: #2980b9; text-decoration: none; }
 a:hover { text-decoration: underline; }
 
+/* === ТАБЛИЦЫ === */
 table { width: 100%; border-collapse: collapse; background: white; margin-top: 12px; }
 th, td { padding: 8px 12px; border: 1px solid #e1e4e8; text-align: left; }
 th { background: #f0f2f5; font-weight: 600; }
 
+/* === КАРТОЧКИ === */
 .cards { display: flex; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
 .card {
     background: white; border: 1px solid #e1e4e8; border-radius: 6px;
@@ -52,7 +94,8 @@ th { background: #f0f2f5; font-weight: 600; }
     box-shadow: 0 1px 2px rgba(0,0,0,0.03);
 }
 .card-num { font-size: 28px; font-weight: 700; color: #2980b9; }
-/* Кнопки */
+
+/* === КНОПКИ === */
 .btn {
     display: inline-block; padding: 7px 16px; border-radius: 4px;
     background: #2980b9; color: white; text-decoration: none;
@@ -61,8 +104,10 @@ th { background: #f0f2f5; font-weight: 600; }
 .btn:hover { background: #1f6391; text-decoration: none; color: white; }
 .btn-secondary { background: #95a5a6; }
 .btn-secondary:hover { background: #7f8c8d; }
+.btn-danger { background: #e74c3c; }
+.btn-danger:hover { background: #c0392b; }
 
-/* Форма */
+/* === ФОРМЫ === */
 .form { max-width: 900px; }
 .form h2 { margin-top: 28px; font-size: 16px; color: #2c3e50; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; }
@@ -91,29 +136,18 @@ th { background: #f0f2f5; font-weight: 600; }
     padding: 10px 16px; border-radius: 4px; margin: 12px 0;
 }
 
-/* Таблицы с кнопкой сверху */
-.btn + table { margin-top: 16px; }
-/* === Table tools === */
-/* Интерактивные заголовки */
-thead th[data-sortable]:hover {
-    background: #e3e8ee;
-    user-select: none;
-}
-thead th.tt-sorted {
-    background: #d9e1f2;
-    font-weight: 700;
-}
-.tt-sort-indicator {
-    color: #2980b9;
-    font-size: 11px;
-    margin-left: 2px;
+/* === ФОРМА (Кнопки действий) === */
+.form-actions { display: flex; gap: 12px; margin-top: 24px; padding-top: 16px; border-top: 1px solid #e1e4e8; }
+.form-row input:disabled, .form-row select:disabled, .form-row textarea:disabled {
+    background-color: #f8f9fa; color: #6c757d; cursor: not-allowed; border-color: #dee2e6;
 }
 
-/* Панель инструментов над таблицей */
-.table-toolbar {
-    display: flex; gap: 8px; margin: 16px 0 12px 0;
-    align-items: center; flex-wrap: wrap;
-}
+/* === TABLE TOOLS (Сортировка, экспорт) === */
+thead th[data-sortable]:hover { background: #e3e8ee; user-select: none; }
+thead th.tt-sorted { background: #d9e1f2; font-weight: 700; }
+.tt-sort-indicator { color: #2980b9; font-size: 11px; margin-left: 2px; }
+
+.table-toolbar { display: flex; gap: 8px; margin: 16px 0 12px 0; align-items: center; flex-wrap: wrap; }
 .table-toolbar .spacer { flex: 1; }
 .table-toolbar input[type="text"],
 .table-toolbar select {
@@ -122,56 +156,107 @@ thead th.tt-sorted {
 }
 .table-toolbar input[type="text"] { width: 220px; }
 
-/* Модалка настройки столбцов */
+/* Иконки в таблицах */
+.actions-cell a {
+    display: inline-block; padding: 4px 6px; color: #555;
+    border-radius: 4px; transition: background 0.2s, color 0.2s; text-decoration: none;
+}
+.actions-cell a:hover { background: #e9ecef; color: #2980b9; }
+.actions-cell a.delete:hover { color: #c0392b; background: #f8d7da; }
+
+/* Скрываем стрелки (спиннеры) у полей ввода чисел */
+input[type=number]::-webkit-inner-spin-button, 
+input[type=number]::-webkit-outer-spin-button { 
+    -webkit-appearance: none; 
+    margin: 0; 
+}
+input[type=number] {
+    -moz-appearance: textfield; /* Для Firefox */
+}
+/* =========================================
+   МОДАЛЬНОЕ ОКНО НАСТРОЙКИ СТОЛБЦОВ
+   ========================================= */
 .tt-modal-backdrop {
-    position: fixed; inset: 0; background: rgba(0,0,0,0.35);
-    display: flex; align-items: center; justify-content: center;
-    z-index: 1000;
-}
-.tt-modal {
-    background: white; border-radius: 8px; width: 480px;
-    max-height: 80vh; display: flex; flex-direction: column;
-    box-shadow: 0 10px 40px rgba(0,0,0,0.2);
-}
-.tt-modal-header {
-    padding: 14px 20px; border-bottom: 1px solid #e1e4e8;
-    display: flex; justify-content: space-between; align-items: center;
-    font-weight: 600; font-size: 15px;
-}
-.tt-modal-close {
-    background: none; border: none; font-size: 22px; cursor: pointer;
-    color: #7f8c8d; line-height: 1;
-}
-.tt-modal-close:hover { color: #c0392b; }
-.tt-modal-body {
-    padding: 12px 20px; overflow-y: auto; flex: 1;
-}
-.tt-cols { display: flex; flex-direction: column; gap: 4px; }
-.tt-col-row {
-    display: flex; align-items: center; gap: 8px;
-    padding: 6px 8px; border-radius: 4px;
-}
-.tt-col-row:hover { background: #f5f6f8; }
-.tt-col-name { flex: 1; font-size: 13px; }
-.tt-arrow {
-    background: white; border: 1px solid #ccd1d9;
-    border-radius: 3px; padding: 2px 8px; cursor: pointer;
-    font-size: 12px; color: #555;
-}
-.tt-arrow:hover:not(:disabled) { background: #2980b9; color: white; border-color: #2980b9; }
-.tt-arrow:disabled { opacity: 0.3; cursor: not-allowed; }
-.tt-modal-footer {
-    padding: 12px 20px; border-top: 1px solid #e1e4e8;
-    display: flex; gap: 8px; justify-content: flex-end;
+    position: fixed; 
+    top: 0; left: 0; right: 0; bottom: 0; 
+    background: rgba(0, 0, 0, 0.5);
+    display: flex; 
+    align-items: center; 
+    justify-content: center;
+    z-index: 9999; /* Поверх всего */
 }
 
-/* Активная панель фильтров */
-.filter-label {
-    font-size: 12px; color: #555; font-weight: 600; margin-right: 4px;
+.tt-modal {
+    background: white; 
+    border-radius: 8px; 
+    width: 450px;
+    max-height: 80vh; 
+    display: flex; 
+    flex-direction: column;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.2);
 }
-.btn-link {
-    background: none; border: none; color: #2980b9;
-    cursor: pointer; text-decoration: underline; font-size: 13px;
-    padding: 6px 0;
+
+.tt-modal-header {
+    padding: 14px 20px; 
+    border-bottom: 1px solid #e1e4e8;
+    display: flex; 
+    justify-content: space-between; 
+    align-items: center;
+    font-weight: 600; 
+    font-size: 15px;
 }
-.btn-link:hover { color: #1f6391; }
+
+.tt-modal-close {
+    background: none; 
+    border: none; 
+    font-size: 22px; 
+    cursor: pointer;
+    color: #7f8c8d; 
+    line-height: 1;
+}
+
+.tt-modal-close:hover { color: #c0392b; }
+
+.tt-modal-body {
+    padding: 12px 20px; 
+    overflow-y: auto; 
+    flex: 1;
+}
+
+.tt-cols { 
+    display: flex; 
+    flex-direction: column; 
+    gap: 4px; 
+}
+
+.tt-col-row {
+    display: flex; 
+    align-items: center; 
+    gap: 8px;
+    padding: 6px 8px; 
+    border-radius: 4px;
+}
+
+.tt-col-row:hover { background: #f5f6f8; }
+.tt-col-name { flex: 1; font-size: 13px; }
+
+.tt-arrow {
+    background: white; 
+    border: 1px solid #ccd1d9;
+    border-radius: 3px; 
+    padding: 2px 8px; 
+    cursor: pointer;
+    font-size: 12px; 
+    color: #555;
+}
+
+.tt-arrow:hover:not(:disabled) { background: #2980b9; color: white; border-color: #2980b9; }
+.tt-arrow:disabled { opacity: 0.3; cursor: not-allowed; }
+
+.tt-modal-footer {
+    padding: 12px 20px; 
+    border-top: 1px solid #e1e4e8;
+    display: flex; 
+    gap: 8px; 
+    justify-content: flex-end;
+}
