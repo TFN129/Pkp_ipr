@@ -1,0 +1,177 @@
+* { box-sizing: border-box; }
+html, body {
+    margin: 0; padding: 0; height: 100%;
+    font-family: 'Segoe UI', Tahoma, Arial, sans-serif;
+    font-size: 14px; color: #222; background: #f5f6f8;
+}
+.layout { display: flex; min-height: 100vh; }
+
+.sidebar {
+    width: 240px; flex-shrink: 0;
+    background: #2c3e50; color: #ecf0f1;
+    display: flex; flex-direction: column;
+    padding: 16px 0;
+}
+.brand {
+    font-size: 16px; font-weight: 600;
+    padding: 0 20px 16px 20px;
+    border-bottom: 1px solid #34495e; margin-bottom: 8px;
+}
+.menu { flex: 1; display: flex; flex-direction: column; }
+.menu-item {
+    color: #bdc3c7; text-decoration: none;
+    padding: 8px 20px; font-size: 14px;
+    border-left: 3px solid transparent;
+}
+.menu-item:hover { background: #34495e; color: #ecf0f1; text-decoration: none; }
+.menu-item.active { background: #34495e; color: #fff; border-left-color: #3498db; }
+.menu-item.sub { padding-left: 32px; font-size: 13px; }
+.menu-item.disabled { color: #7f8c8d; cursor: not-allowed; }
+.menu-item.disabled:hover { background: transparent; }
+.menu-group {
+    padding: 16px 20px 6px 20px;
+    font-size: 11px; text-transform: uppercase;
+    letter-spacing: .5px; color: #7f8c8d;
+}
+.menu-footer { margin-top: auto; border-top: 1px solid #34495e; padding-top: 8px; }
+
+.content { flex: 1; padding: 24px 32px; max-width: calc(100vw - 240px); }
+h1 { font-size: 22px; margin: 0 0 12px 0; }
+h2 { font-size: 17px; margin-top: 28px; }
+a { color: #2980b9; }
+a:hover { text-decoration: underline; }
+
+table { width: 100%; border-collapse: collapse; background: white; margin-top: 12px; }
+th, td { padding: 8px 12px; border: 1px solid #e1e4e8; text-align: left; }
+th { background: #f0f2f5; font-weight: 600; }
+
+.cards { display: flex; gap: 16px; margin-top: 16px; flex-wrap: wrap; }
+.card {
+    background: white; border: 1px solid #e1e4e8; border-radius: 6px;
+    padding: 16px 24px; min-width: 140px; text-align: center;
+    box-shadow: 0 1px 2px rgba(0,0,0,0.03);
+}
+.card-num { font-size: 28px; font-weight: 700; color: #2980b9; }
+/* Кнопки */
+.btn {
+    display: inline-block; padding: 7px 16px; border-radius: 4px;
+    background: #2980b9; color: white; text-decoration: none;
+    border: none; cursor: pointer; font-size: 14px;
+}
+.btn:hover { background: #1f6391; text-decoration: none; color: white; }
+.btn-secondary { background: #95a5a6; }
+.btn-secondary:hover { background: #7f8c8d; }
+
+/* Форма */
+.form { max-width: 900px; }
+.form h2 { margin-top: 28px; font-size: 16px; color: #2c3e50; border-bottom: 1px solid #e1e4e8; padding-bottom: 6px; }
+.form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 24px; }
+.form-row { display: flex; flex-direction: column; gap: 4px; }
+.form-row label { font-weight: 600; font-size: 13px; color: #34495e; }
+.form-row input[type="text"],
+.form-row input[type="number"],
+.form-row input[type="date"],
+.form-row select,
+.form-row textarea {
+    padding: 6px 10px; border: 1px solid #ccd1d9; border-radius: 4px;
+    font-size: 14px; font-family: inherit; width: 100%;
+}
+.form-row input:focus,
+.form-row select:focus,
+.form-row textarea:focus {
+    outline: none; border-color: #2980b9;
+    box-shadow: 0 0 0 2px rgba(41, 128, 185, 0.2);
+}
+.form-row.checkbox { flex-direction: row; align-items: center; gap: 8px; }
+.form-row.checkbox input { width: auto; }
+.form-row .error { color: #c0392b; font-size: 12px; }
+
+.alert-error {
+    background: #f8d7da; color: #721c24; border: 1px solid #f5c6cb;
+    padding: 10px 16px; border-radius: 4px; margin: 12px 0;
+}
+
+/* Таблицы с кнопкой сверху */
+.btn + table { margin-top: 16px; }
+/* === Table tools === */
+/* Интерактивные заголовки */
+thead th[data-sortable]:hover {
+    background: #e3e8ee;
+    user-select: none;
+}
+thead th.tt-sorted {
+    background: #d9e1f2;
+    font-weight: 700;
+}
+.tt-sort-indicator {
+    color: #2980b9;
+    font-size: 11px;
+    margin-left: 2px;
+}
+
+/* Панель инструментов над таблицей */
+.table-toolbar {
+    display: flex; gap: 8px; margin: 16px 0 12px 0;
+    align-items: center; flex-wrap: wrap;
+}
+.table-toolbar .spacer { flex: 1; }
+.table-toolbar input[type="text"],
+.table-toolbar select {
+    padding: 6px 10px; border: 1px solid #ccd1d9; border-radius: 4px;
+    font-size: 13px; font-family: inherit; background: white;
+}
+.table-toolbar input[type="text"] { width: 220px; }
+
+/* Модалка настройки столбцов */
+.tt-modal-backdrop {
+    position: fixed; inset: 0; background: rgba(0,0,0,0.35);
+    display: flex; align-items: center; justify-content: center;
+    z-index: 1000;
+}
+.tt-modal {
+    background: white; border-radius: 8px; width: 480px;
+    max-height: 80vh; display: flex; flex-direction: column;
+    box-shadow: 0 10px 40px rgba(0,0,0,0.2);
+}
+.tt-modal-header {
+    padding: 14px 20px; border-bottom: 1px solid #e1e4e8;
+    display: flex; justify-content: space-between; align-items: center;
+    font-weight: 600; font-size: 15px;
+}
+.tt-modal-close {
+    background: none; border: none; font-size: 22px; cursor: pointer;
+    color: #7f8c8d; line-height: 1;
+}
+.tt-modal-close:hover { color: #c0392b; }
+.tt-modal-body {
+    padding: 12px 20px; overflow-y: auto; flex: 1;
+}
+.tt-cols { display: flex; flex-direction: column; gap: 4px; }
+.tt-col-row {
+    display: flex; align-items: center; gap: 8px;
+    padding: 6px 8px; border-radius: 4px;
+}
+.tt-col-row:hover { background: #f5f6f8; }
+.tt-col-name { flex: 1; font-size: 13px; }
+.tt-arrow {
+    background: white; border: 1px solid #ccd1d9;
+    border-radius: 3px; padding: 2px 8px; cursor: pointer;
+    font-size: 12px; color: #555;
+}
+.tt-arrow:hover:not(:disabled) { background: #2980b9; color: white; border-color: #2980b9; }
+.tt-arrow:disabled { opacity: 0.3; cursor: not-allowed; }
+.tt-modal-footer {
+    padding: 12px 20px; border-top: 1px solid #e1e4e8;
+    display: flex; gap: 8px; justify-content: flex-end;
+}
+
+/* Активная панель фильтров */
+.filter-label {
+    font-size: 12px; color: #555; font-weight: 600; margin-right: 4px;
+}
+.btn-link {
+    background: none; border: none; color: #2980b9;
+    cursor: pointer; text-decoration: underline; font-size: 13px;
+    padding: 6px 0;
+}
+.btn-link:hover { color: #1f6391; }

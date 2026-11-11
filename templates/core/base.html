@@ -1,0 +1,38 @@
+{% load static %}
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <title>{% block title %}ПКП ИПР ТСО{% endblock %}</title>
+    <link rel="stylesheet" href="{% static 'css/app.css' %}">
+</head>
+<body>
+<div class="layout">
+    <aside class="sidebar">
+        <div class="brand">ПКП ИПР ТСО</div>
+        <nav class="menu">
+            <a href="/" class="menu-item {% if request.path == '/' %}active{% endif %}">Главная</a>
+
+            <div class="menu-group">Справочники</div>
+            <a href="/tso/" class="menu-item sub {% if request.path == '/tso/' %}active{% endif %}">ТСО</a>
+            <a href="/subjects/" class="menu-item sub {% if request.path == '/subjects/' %}active{% endif %}">Субъекты РФ</a>
+            <a href="/admin/core/status/" class="menu-item sub">Статусы</a>
+            <a href="/admin/core/regform/" class="menu-item sub">Регламентные формы</a>
+            <a href="/admin/core/hierarchynode/" class="menu-item sub">Иерархия ИПР</a>
+
+            <div class="menu-group">Работа</div>
+            
+            <a href="/ipr/" class="menu-item sub {% if request.path|slice:':5' == '/ipr/' %}active{% endif %}">Версии ИПР</a>
+            <a href="#" class="menu-item sub disabled">Проверки (скоро)</a>
+
+            <div class="menu-footer">
+                <a href="/admin/" class="menu-item sub">Админ-панель</a>
+            </div>
+        </nav>
+    </aside>
+    <main class="content">
+        {% block content %}{% endblock %}
+    </main>
+</div>
+</body>
+</html>

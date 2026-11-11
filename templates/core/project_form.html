@@ -1,0 +1,58 @@
+{% extends "core/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'project_list' ipr.pk %}">← К списку проектов</a></p>
+<h1>{{ title }}</h1>
+<p style="color:#666">Версия ИПР: {{ ipr.code }}</p>
+
+{% if form.non_field_errors %}
+<div class="alert alert-error">{{ form.non_field_errors }}</div>
+{% endif %}
+
+<form method="post" class="form">
+    {% csrf_token %}
+
+    <h2>Проект</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.project_code.label }}</label>{{ form.project_code }}
+            {% if form.project_code.errors %}<div class="error">{{ form.project_code.errors }}</div>{% endif %}
+            <small style="color:#888">{{ form.project_code.help_text }}</small>
+        </div>
+        <div class="form-row" style="grid-column: span 2;">
+            <label>{{ form.name.label }}</label>{{ form.name }}
+            {% if form.name.errors %}<div class="error">{{ form.name.errors }}</div>{% endif %}
+        </div>
+    </div>
+
+    <h2>Иерархия и стадия</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.hierarchy_code.label }}</label>{{ form.hierarchy_code }}
+            {% if form.hierarchy_code.errors %}<div class="error">{{ form.hierarchy_code.errors }}</div>{% endif %}
+            <small style="color:#888">
+                Введите номер группы. Система найдёт узел в справочнике автоматически.
+                Если не найдёт — проект сохранится с пометкой «не найден», назначите позже.
+            </small>
+        </div>
+        <div class="form-row">
+            <label>{{ form.stage.label }}</label>{{ form.stage }}
+        </div>
+    </div>
+
+    <h2>Годы</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.year_start.label }}</label>{{ form.year_start }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_end.label }}</label>{{ form.year_end }}
+        </div>
+    </div>
+
+    <div style="margin-top:24px">
+        <button type="submit" class="btn">{% if is_edit %}Сохранить{% else %}Создать{% endif %}</button>
+        <a href="{% url 'project_list' ipr.pk %}" class="btn btn-secondary">Отмена</a>
+    </div>
+</form>
+{% endblock %}

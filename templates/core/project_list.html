@@ -1,0 +1,116 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Проекты ИПР {{ ipr.code }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'ipr_detail' ipr.pk %}">← К карточке ИПР</a></p>
+<h1>Проекты ИПР: {{ ipr.code }}</h1>
+<p style="color:#666">
+    ТСО: {{ ipr.tso.short_name }} · Субъект: {{ ipr.subject_rf.name }} ·
+    Период: {{ ipr.year_start }}–{{ ipr.year_end }}
+</p>
+
+<a href="{% url 'project_create' ipr.pk %}" class="btn">+ Создать проект</a>
+
+<form method="get" class="table-toolbar">
+    <input type="text" name="q" value="{{ filter_q }}" placeholder="Поиск по коду или названию…">
+
+    <select name="node">
+        <option value="">Все узлы иерархии</option>
+        {% for n in node_options %}
+            <option value="{{ n.pk }}" {% if filter_node == n.pk|stringformat:"s" %}selected{% endif %}>
+                {{ n.code }} — {{ n.name|truncatechars:50 }}
+            </option>
+        {% endfor %}
+    </select>
+
+    <select name="stage">
+        <option value="">Все стадии</option>
+        {% for s_code, s_name in stage_choices %}
+            {% if s_code %}
+            <option value="{{ s_code }}" {% if filter_stage == s_code %}selected{% endif %}>{{ s_name }}</option>
+            {% endif %}
+        {% endfor %}
+    </select>
+
+    <label style="font-size:13px;color:#555;display:flex;align-items:center;gap:4px">
+        <input type="checkbox" name="no_node" value="1" {% if filter_no_node == '1' %}checked{% endif %}>
+        Только без узла
+    </label>
+
+    <button type="submit" class="btn">Применить</button>
+    <a href="{% url 'project_list' ipr.pk %}" class="btn-link">Сбросить</a>
+
+    <span class="spacer"></span>
+
+    <button type="button" class="btn btn-secondary"
+            data-tt-settings="project_list">⚙ Настроить столбцы</button>
+    <button type="button" class="btn"
+            data-tt-export="project_list"
+            data-tt-export-url="{% url 'project_export' ipr.pk %}">⬇ Экспорт в Excel</button>
+</form>
+
+<table data-table-tools data-table-id="project_list">
+    <thead>
+        <tr>
+            <th data-col="code"           data-sortable="code"           data-label="Код версии">Код версии</th>
+            <th data-col="project_code"   data-sortable="project_code"   data-label="ID проекта">ID проекта</th>
+            <th data-col="name"           data-sortable="name"           data-label="Наименование">Наименование</th>
+            <th data-col="hierarchy_code"                                data-label="Код узла (форма)">Код узла (форма)</th>
+            <th data-col="hierarchy"      data-sortable="hierarchy"      data-label="Узел иерархии (справ.)">Узел иерархии (справ.)</th>
+            <th data-col="hierarchy_status"                              data-label="Статус узла">Статус узла</th>
+            <th data-col="stage"          data-sortable="stage"          data-label="Стадия">Стадия</th>
+            <th data-col="year_start"     data-sortable="year_start"     data-label="Год начала">Год начала</th>
+            <th data-col="year_end"       data-sortable="year_end"       data-label="Год окончания">Год окончания</th>
+            <th data-col="created"        data-sortable="created"        data-label="Создан">Создан</th>
+            <th data-col="updated"        data-sortable="updated"        data-label="Изменён">Изменён</th>
+            <th data-col="actions"                                       data-label="Действия">Действия</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td data-col="code"><strong>{{ item.code }}</strong></td>
+            <td data-col="project_code">{{ item.project.project_code }}</td>
+            <td data-col="name">{{ item.name }}</td>
+            <td data-col="hierarchy_code">{{ item.hierarchy_code|default:"—" }}</td>
+            <td data-col="hierarchy">
+                {% if item.hierarchy_node %}
+                    {{ item.hierarchy_node.code }} — {{ item.hierarchy_node.name|truncatechars:50 }}
+                {% else %}—{% endif %}
+            </td>
+            <td data-col="hierarchy_status">
+                {% if item.hierarchy_status == 'ok' %}
+                    <span style="color:#27ae60">✓ ОК</span>
+                {% elif item.hierarchy_status == 'not_found' %}
+                    <span style="color:#e67e22">⚠ не найден в справочнике</span>
+                {% elif item.hierarchy_status == 'wrong_level' %}
+                    <span style="color:#c0392b">✗ неверный уровень узла</span>
+                {% else %}—{% endif %}
+            </td>
+            <td data-col="stage">{{ item.get_stage_display|default:"—" }}</td>
+            <td data-col="year_start">{{ item.year_start|default:"—" }}</td>
+            <td data-col="year_end">{{ item.year_end|default:"—" }}</td>
+            <td data-col="created">{{ item.created_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="updated">{{ item.updated_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="actions" style="white-space:nowrap">
+                <a href="{% url 'project_edit' ipr.pk item.pk %}">Ред.</a> ·
+                <a href="{% url 'project_delete' ipr.pk item.pk %}" style="color:#c0392b">Удал.</a>
+            </td>
+        </tr>
+        {% empty %}
+        <tr>
+            <td colspan="12" style="text-align:center;color:#999;padding:32px">
+                {% if filter_q or filter_node or filter_stage or filter_no_node %}
+                    По фильтрам ничего не найдено.
+                    <a href="{% url 'project_list' ipr.pk %}">Сбросить</a>
+                {% else %}
+                    В этой версии ИПР пока нет проектов. Создайте первый.
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<script src="{% static 'js/table_tools.js' %}"></script>
+{% endblock %}

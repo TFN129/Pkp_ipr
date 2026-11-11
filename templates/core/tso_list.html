@@ -1,0 +1,20 @@
+{% extends "core/base.html" %}
+{% block title %}Справочник ТСО{% endblock %}
+{% block content %}
+<h1>Справочник ТСО</h1>
+<table>
+    <thead><tr><th>Аббревиатура</th><th>Краткое</th><th>Полное</th><th>ЕГРН</th></tr></thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td>{{ item.abbreviation }}</td>
+            <td>{{ item.short_name }}</td>
+            <td>{{ item.full_name }}</td>
+            <td>{{ item.egru }}</td>
+        </tr>
+        {% empty %}
+        <tr><td colspan="4" style="text-align:center;color:#999">Нет записей.</td></tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% endblock %}

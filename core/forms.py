@@ -1,0 +1,90 @@
+from django import forms
+from .models import IPRVersion, ProjectVersion
+
+
+class IPRVersionForm(forms.ModelForm):
+
+    class Meta:
+        model = IPRVersion
+        fields = [
+            'tso', 'subject_rf',
+            'year_start', 'year_end', 'year_disclosure',
+            'is_approved',
+            'order_number', 'order_date',
+            'comparison_approved', 'comparison_previous',
+            'publication_date', 'planned_check_date', 'actual_check_date',
+            'note',
+        ]
+        widgets = {
+            'order_date': forms.DateInput(attrs={'type': 'date'}),
+            'publication_date': forms.DateInput(attrs={'type': 'date'}),
+            'planned_check_date': forms.DateInput(attrs={'type': 'date'}),
+            'actual_check_date': forms.DateInput(attrs={'type': 'date'}),
+            'note': forms.Textarea(attrs={'rows': 3}),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = kwargs.get('instance')
+
+        self.fields['comparison_approved'].queryset = IPRVersion.objects.filter(is_approved=True)
+        self.fields['comparison_approved'].empty_label = "— не выбрано —"
+
+        previous_qs = IPRVersion.objects.all()
+        if instance and instance.pk:
+            previous_qs = previous_qs.exclude(pk=instance.pk)
+        self.fields['comparison_previous'].queryset = previous_qs
+        self.fields['comparison_previous'].empty_label = "— не выбрано —"
+
+    def clean(self):
+        cleaned = super().clean()
+        ys = cleaned.get('year_start')
+        ye = cleaned.get('year_end')
+        is_approved = cleaned.get('is_approved')
+        on = cleaned.get('order_number')
+        od = cleaned.get('order_date')
+
+        if ys and ye and ye <= ys:
+            raise forms.ValidationError("Год окончания должен быть больше года начала")
+        if is_approved and (not on or not od):
+            raise forms.ValidationError(
+                "Если стоит флаг «Утверждённая версия», нужно заполнить «Номер приказа» и «Дата приказа»"
+            )
+        return cleaned
+
+
+class ProjectVersionForm(forms.ModelForm):
+    """Форма создания/редактирования версии проекта."""
+    project_code = forms.CharField(
+        max_length=100,
+        label="Идентификатор проекта от ТСО",
+        help_text="Например, E_726372",
+    )
+
+    class Meta:
+        model = ProjectVersion
+        fields = [
+            'name',
+            'hierarchy_code',
+            'stage',
+            'year_start', 'year_end',
+        ]
+        widgets = {
+            'hierarchy_code': forms.TextInput(attrs={
+                'placeholder': 'Например, 1.1.1.3',
+            }),
+        }
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        instance = kwargs.get('instance')
+        if instance and instance.pk:
+            self.fields['project_code'].initial = instance.project.project_code
+
+    def clean(self):
+        cleaned = super().clean()
+        ys = cleaned.get('year_start')
+        ye = cleaned.get('year_end')
+        if ys and ye and ye <= ys:
+            raise forms.ValidationError("Год окончания должен быть больше года начала")
+        return cleaned

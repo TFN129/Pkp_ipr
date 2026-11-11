@@ -1,0 +1,24 @@
+from django.urls import path
+from . import views
+
+urlpatterns = [
+    path('', views.home, name='home'),
+    path('tso/', views.tso_list, name='tso_list'),
+    path('subjects/', views.subject_list, name='subject_list'),
+
+    # Версии ИПР
+    path('ipr/', views.ipr_list, name='ipr_list'),
+    path('ipr/export/', views.ipr_export, name='ipr_export'),
+    path('ipr/new/', views.ipr_create, name='ipr_create'),
+    path('ipr/<int:pk>/', views.ipr_detail, name='ipr_detail'),
+    path('ipr/<int:pk>/edit/', views.ipr_edit, name='ipr_edit'),
+    path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
+    path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
+
+    # Версии проектов
+    path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
+    path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
+    path('ipr/<int:ipr_pk>/projects/new/', views.project_create, name='project_create'),
+    path('ipr/<int:ipr_pk>/projects/<int:pk>/edit/', views.project_edit, name='project_edit'),
+    path('ipr/<int:ipr_pk>/projects/<int:pk>/delete/', views.project_delete, name='project_delete'),
+]

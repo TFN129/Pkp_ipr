@@ -1,0 +1,88 @@
+{% extends "core/base.html" %}
+{% block title %}{{ title }}{% endblock %}
+{% block content %}
+<h1>{{ title }}</h1>
+
+{% if form.non_field_errors %}
+<div class="alert alert-error">
+    {{ form.non_field_errors }}
+</div>
+{% endif %}
+
+<form method="post" class="form">
+    {% csrf_token %}
+
+    <h2>Основные данные</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.tso.label }}</label>{{ form.tso }}
+            {% if form.tso.errors %}<div class="error">{{ form.tso.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.subject_rf.label }}</label>{{ form.subject_rf }}
+            {% if form.subject_rf.errors %}<div class="error">{{ form.subject_rf.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_start.label }}</label>{{ form.year_start }}
+            {% if form.year_start.errors %}<div class="error">{{ form.year_start.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_end.label }}</label>{{ form.year_end }}
+            {% if form.year_end.errors %}<div class="error">{{ form.year_end.errors }}</div>{% endif %}
+        </div>
+        <div class="form-row">
+            <label>{{ form.year_disclosure.label }}</label>{{ form.year_disclosure }}
+            {% if form.year_disclosure.errors %}<div class="error">{{ form.year_disclosure.errors }}</div>{% endif %}
+        </div>
+    </div>
+
+    <h2>Приказ об утверждении</h2>
+    <div class="form-grid">
+        <div class="form-row checkbox">
+            {{ form.is_approved }}
+            <label for="{{ form.is_approved.id_for_label }}">{{ form.is_approved.label }}</label>
+        </div>
+        <div class="form-row">
+            <label>{{ form.order_number.label }}</label>{{ form.order_number }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.order_date.label }}</label>{{ form.order_date }}
+        </div>
+    </div>
+
+    <h2>Версии для сравнения</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.comparison_approved.label }}</label>
+            {{ form.comparison_approved }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.comparison_previous.label }}</label>
+            {{ form.comparison_previous }}
+        </div>
+    </div>
+
+    <h2>Даты проверки</h2>
+    <div class="form-grid">
+        <div class="form-row">
+            <label>{{ form.publication_date.label }}</label>{{ form.publication_date }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.planned_check_date.label }}</label>{{ form.planned_check_date }}
+        </div>
+        <div class="form-row">
+            <label>{{ form.actual_check_date.label }}</label>{{ form.actual_check_date }}
+        </div>
+    </div>
+
+    <h2>Примечание</h2>
+    <div class="form-row">
+        {{ form.note }}
+    </div>
+
+    <div style="margin-top:24px">
+        <button type="submit" class="btn">{% if is_edit %}Сохранить{% else %}Создать{% endif %}</button>
+        <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
+    </div>
+</form>
+{% endblock %}

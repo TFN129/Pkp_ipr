@@ -1,0 +1,124 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Версии ИПР{% endblock %}
+{% block content %}
+<h1>Версии ИПР</h1>
+<p style="color:#666">Каждая итерация проверки — новая версия с порядковым номером.</p>
+<a href="{% url 'ipr_create' %}" class="btn">+ Создать версию ИПР</a>
+
+<form method="get" class="table-toolbar" id="filter-form">
+    <input type="text" name="q" value="{{ filter_q }}" placeholder="Поиск по коду, ТСО, субъекту…">
+
+    <select name="tso">
+        <option value="">Все ТСО</option>
+        {% for t in tso_options %}
+            <option value="{{ t.pk }}" {% if filter_tso == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.short_name }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="status">
+        <option value="">Все статусы</option>
+        {% for s in status_options %}
+            <option value="{{ s.pk }}" {% if filter_status == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="year">
+        <option value="">Все годы</option>
+        {% for y in year_options %}
+            <option value="{{ y }}" {% if filter_year == y|stringformat:"s" %}selected{% endif %}>{{ y }}</option>
+        {% endfor %}
+    </select>
+
+    <select name="approved">
+        <option value="">Утв.: все</option>
+        <option value="1" {% if filter_approved == "1" %}selected{% endif %}>Только утверждённые</option>
+        <option value="0" {% if filter_approved == "0" %}selected{% endif %}>Только неутверждённые</option>
+    </select>
+
+    <button type="submit" class="btn">Применить</button>
+    <a href="{% url 'ipr_list' %}" class="btn-link">Сбросить</a>
+
+    <span class="spacer"></span>
+
+    <button type="button" class="btn btn-secondary"
+            data-tt-settings="ipr_list">⚙ Настроить столбцы</button>
+    <button type="button" class="btn"
+            data-tt-export="ipr_list"
+            data-tt-export-url="{% url 'ipr_export' %}">⬇ Экспорт в Excel</button>
+</form>
+
+<table data-table-tools data-table-id="ipr_list">
+    <thead>
+        <tr>
+            <th data-col="code"      data-sortable="code"      data-label="Код ИПР">Код ИПР</th>
+            <th data-col="tso"       data-sortable="tso"       data-label="ТСО">ТСО</th>
+            <th data-col="subject"   data-sortable="subject"   data-label="Субъект РФ">Субъект РФ</th>
+            <th data-col="period"    data-sortable="period"    data-label="Период">Период</th>
+            <th data-col="year"      data-sortable="year"      data-label="Год раскрытия">Год раскрытия</th>
+            <th data-col="version"   data-sortable="version"   data-label="Версия">Версия</th>
+            <th data-col="approved"  data-sortable="approved"  data-label="Утверждённая">Утверждённая</th>
+            <th data-col="order"                              data-label="Приказ">Приказ</th>
+            <th data-col="status"    data-sortable="status"    data-label="Статус">Статус</th>
+            <th data-col="planned"   data-sortable="planned"   data-label="Плановая проверка">Плановая проверка</th>
+            <th data-col="actual"    data-sortable="actual"    data-label="Фактическая проверка">Фактическая проверка</th>
+            <th data-col="published" data-sortable="published" data-label="Дата публикации">Дата публикации</th>
+            <th data-col="created"   data-sortable="created"   data-label="Создана">Создана</th>
+            <th data-col="updated"   data-sortable="updated"   data-label="Изменена">Изменена</th>
+            <th data-col="actions"                            data-label="Действия">Действия</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for item in items %}
+        <tr>
+            <td data-col="code"><strong>{{ item.code }}</strong></td>
+            <td data-col="tso">{{ item.tso.short_name }}</td>
+            <td data-col="subject">{{ item.subject_rf.name }}</td>
+            <td data-col="period">{{ item.year_start }}–{{ item.year_end }}</td>
+            <td data-col="year">{{ item.year_disclosure }}</td>
+            <td data-col="version">{{ item.version_number }}</td>
+            <td data-col="approved">{% if item.is_approved %}✅{% else %}—{% endif %}</td>
+            <td data-col="order">
+                {% if item.order_number %}№ {{ item.order_number }} от {{ item.order_date|date:"d.m.Y" }}{% else %}—{% endif %}
+            </td>
+            <td data-col="status">{{ item.status.name|default:"—" }}</td>
+            <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"—" }}</td>
+            <td data-col="actual">{{ item.actual_check_date|date:"d.m.Y"|default:"—" }}</td>
+            <td data-col="published">{{ item.publication_date|date:"d.m.Y"|default:"—" }}</td>
+            <td data-col="created">{{ item.created_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="updated">{{ item.updated_at|date:"d.m.Y H:i" }}</td>
+            <td data-col="actions" style="white-space:nowrap">
+                <a href="{% url 'ipr_detail' item.pk %}">Открыть</a> ·
+                <a href="{% url 'ipr_copy' item.pk %}">Копировать</a> ·
+                <a href="{% url 'ipr_edit' item.pk %}">Ред.</a> ·
+                <a href="{% url 'ipr_delete' item.pk %}" style="color:#c0392b">Удал.</a>
+            </td>
+        </tr>
+        {% empty %}
+        <tr>
+            <td colspan="15" style="text-align:center;color:#999;padding:32px">
+                {% if filter_q or filter_tso or filter_status or filter_year or filter_approved %}
+                    По фильтрам ничего не найдено. <a href="{% url 'ipr_list' %}">Сбросить фильтры</a>
+                {% else %}
+                    Версий ИПР пока нет. Создайте первую.
+                {% endif %}
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+<script>
+    (function () {
+        const key = 'tt_prefs_ipr_list';
+        if (!localStorage.getItem(key)) {
+            localStorage.setItem(key, JSON.stringify({
+                hidden: ['actual', 'published', 'updated'],
+                order: []
+            }));
+        }
+    })();
+</script>
+
+<script src="{% static 'js/table_tools.js' %}"></script>
+{% endblock %}

@@ -1,0 +1,25 @@
+{% extends "core/base.html" %}
+{% block title %}Главная — ПКП ИПР ТСО{% endblock %}
+{% block content %}
+<h1>Главная</h1>
+<p style="color:#666">MVP: справочники и иерархия ИПР. Далее — версии ИПР, загрузка форм, проверки.</p>
+
+<div class="cards">
+    <div class="card"><div class="card-num">{{ tso_count }}</div><div>ТСО</div></div>
+    <div class="card"><div class="card-num">{{ subject_count }}</div><div>Субъектов РФ</div></div>
+    <div class="card"><div class="card-num">{{ status_count }}</div><div>Статусов</div></div>
+    <div class="card"><div class="card-num">{{ form_count }}</div><div>Форм / листов</div></div>
+    <div class="card"><div class="card-num">{{ hier_count }}</div><div>Узлов иерархии</div></div>
+    <div class="card"><div class="card-num">{{ ipr_count }}</div><div>Версий ИПР</div></div>
+</div>
+
+<h2>Что дальше</h2>
+<ul>
+    <li><a href="/ipr/">Версии ИПР</a></li>
+    <li><a href="/admin/core/tso/">Справочник ТСО</a></li>
+    <li><a href="/admin/core/subjectrf/">Справочник «Субъекты РФ»</a></li>
+    <li><a href="/admin/core/status/">Справочник «Статусы»</a></li>
+    <li><a href="/admin/core/regform/">Справочник «Регламентные формы»</a></li>
+    <li><a href="/admin/core/hierarchynode/">Иерархия ИПР</a></li>
+</ul>
+{% endblock %}

@@ -1,0 +1,38 @@
+{% extends "core/base.html" %}
+{% block title %}Версия ИПР {{ obj.code }}{% endblock %}
+{% block content %}
+<p><a href="{% url 'ipr_list' %}">← К списку версий</a></p>
+<h1>ИПР: {{ obj.code }}</h1>
+
+<div style="margin: 12px 0 20px 0">
+    <a href="{% url 'ipr_edit' obj.pk %}" class="btn">Редактировать</a>
+    <a href="{% url 'ipr_copy' obj.pk %}" class="btn btn-secondary">Копировать</a>
+    <a href="{% url 'ipr_delete' obj.pk %}" class="btn btn-danger">Удалить</a>
+    <a href="{% url 'project_list' obj.pk %}" class="btn" style="background:#16a085">
+        Проекты ({{ projects_count }})
+    </a>
+</div>
+
+<table style="margin-top:12px">
+    <tr><th style="width:280px">ТСО</th><td>{{ obj.tso.full_name }}</td></tr>
+    <tr><th>Субъект РФ</th><td>{{ obj.subject_rf.name }}</td></tr>
+    <tr><th>Период ИПР</th><td>{{ obj.year_start }} — {{ obj.year_end }}</td></tr>
+    <tr><th>Год раскрытия</th><td>{{ obj.year_disclosure }}</td></tr>
+    <tr><th>Номер версии</th><td>{{ obj.version_number }}</td></tr>
+    <tr><th>Тип документа</th><td>{{ obj.get_doc_type_display|default:"—" }}</td></tr>
+    <tr><th>Утверждённая версия</th><td>{% if obj.is_approved %}✅ Да{% else %}Нет{% endif %}</td></tr>
+    <tr><th>Приказ</th><td>{% if obj.order_number %}№ {{ obj.order_number }} от {{ obj.order_date|date:"d.m.Y" }}{% else %}—{% endif %}</td></tr>
+    <tr><th>Статус</th><td>{{ obj.status.name|default:"—" }}</td></tr>
+    <tr><th>Для сравнения (утверждённая)</th><td>{{ obj.comparison_approved.code|default:"—" }}</td></tr>
+    <tr><th>Для сравнения (предыдущая)</th><td>{{ obj.comparison_previous.code|default:"—" }}</td></tr>
+    <tr><th>Дата публикации</th><td>{{ obj.publication_date|date:"d.m.Y"|default:"—" }}</td></tr>
+    <tr><th>Плановая дата проверки</th><td>{{ obj.planned_check_date|date:"d.m.Y"|default:"—" }}</td></tr>
+    <tr><th>Фактическая дата проверки</th><td>{{ obj.actual_check_date|date:"d.m.Y"|default:"—" }}</td></tr>
+    <tr><th>Примечание</th><td>{{ obj.note|default:"—"|linebreaksbr }}</td></tr>
+    <tr><th>Создана</th><td>{{ obj.created_at|date:"d.m.Y H:i" }}</td></tr>
+</table>
+
+<p style="margin-top:16px;color:#888">
+    Дальнейшие разделы (проекты, загрузка форм, проверки) — на следующих шагах.
+</p>
+{% endblock %}

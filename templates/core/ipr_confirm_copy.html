@@ -1,0 +1,32 @@
+{% extends "core/base.html" %}
+{% block title %}Копирование версии ИПР{% endblock %}
+{% block content %}
+<h1>Создать копию версии ИПР?</h1>
+
+<p>Будет создана новая версия со следующими параметрами:</p>
+
+<table style="max-width:600px;margin-bottom:20px">
+    <tr><th style="width:180px">Источник</th><td><strong>{{ obj.code }}</strong></td></tr>
+    <tr><th>ТСО</th><td>{{ obj.tso.short_name }}</td></tr>
+    <tr><th>Субъект РФ</th><td>{{ obj.subject_rf.name }}</td></tr>
+    <tr><th>Год раскрытия</th><td>{{ obj.year_disclosure }}</td></tr>
+    <tr><th>Период</th><td>{{ obj.year_start }}–{{ obj.year_end }}</td></tr>
+</table>
+
+<p style="color:#666">
+    Копия получит:
+    <ul style="color:#666">
+        <li>новый порядковый номер версии (автоматически);</li>
+        <li>код, пересчитанный по формуле;</li>
+        <li>статус «в работе»;</li>
+        <li>флаг «утверждённая» — снят;</li>
+        <li>приказ об утверждении — не переносится.</li>
+    </ul>
+</p>
+
+<form method="post">
+    {% csrf_token %}
+    <button type="submit" class="btn">Да, создать копию</button>
+    <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
+</form>
+{% endblock %}

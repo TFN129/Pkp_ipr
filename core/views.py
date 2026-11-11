@@ -1,0 +1,419 @@
+from django.shortcuts import render, redirect, get_object_or_404
+from django.contrib import messages
+from django.db.models import Q, Max
+from django.http import HttpResponse
+from datetime import datetime
+
+from openpyxl import Workbook
+from openpyxl.styles import Font, PatternFill, Alignment
+
+from .models import (
+    TSO, SubjectRF, Status, RegForm, HierarchyNode,
+    IPRVersion, Project, ProjectVersion,
+)
+from .forms import IPRVersionForm, ProjectVersionForm
+
+
+# ---------- Справочники ----------
+
+def home(request):
+    ctx = {
+        'tso_count': TSO.objects.count(),
+        'subject_count': SubjectRF.objects.count(),
+        'status_count': Status.objects.count(),
+        'form_count': RegForm.objects.count(),
+        'hier_count': HierarchyNode.objects.count(),
+        'ipr_count': IPRVersion.objects.count(),
+    }
+    return render(request, 'core/home.html', ctx)
+
+
+def tso_list(request):
+    return render(request, 'core/tso_list.html', {'items': TSO.objects.all()})
+
+
+def subject_list(request):
+    return render(request, 'core/subject_list.html', {'items': SubjectRF.objects.all()})
+
+
+# ---------- Версии ИПР ----------
+
+IPR_SORT_FIELDS = {
+    'code': 'code', 'tso': 'tso__short_name', 'subject': 'subject_rf__code',
+    'period': 'year_start', 'year': 'year_disclosure', 'version': 'version_number',
+    'approved': 'is_approved', 'status': 'status__name',
+    'planned': 'planned_check_date', 'actual': 'actual_check_date',
+    'published': 'publication_date', 'created': 'created_at', 'updated': 'updated_at',
+}
+
+
+def _apply_ipr_filters(qs, request):
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) |
+            Q(tso__short_name__icontains=q) |
+            Q(tso__full_name__icontains=q) |
+            Q(subject_rf__name__icontains=q)
+        )
+    if request.GET.get('tso'):
+        qs = qs.filter(tso_id=request.GET['tso'])
+    if request.GET.get('status'):
+        qs = qs.filter(status_id=request.GET['status'])
+    if request.GET.get('year'):
+        qs = qs.filter(year_disclosure=request.GET['year'])
+    approved = request.GET.get('approved', '')
+    if approved == '1':
+        qs = qs.filter(is_approved=True)
+    elif approved == '0':
+        qs = qs.filter(is_approved=False)
+    return qs
+
+
+def _apply_ipr_sort(qs, request):
+    sort_key = request.GET.get('sort', 'year')
+    sort_field = IPR_SORT_FIELDS.get(sort_key, 'year_disclosure')
+    sort_dir = request.GET.get('dir', 'desc')
+    return qs.order_by(('' if sort_dir == 'asc' else '-') + sort_field), sort_key, sort_dir
+
+
+def ipr_list(request):
+    qs = IPRVersion.objects.select_related('tso', 'subject_rf', 'status')
+    qs = _apply_ipr_filters(qs, request)
+    qs, sort_key, sort_dir = _apply_ipr_sort(qs, request)
+
+    ctx = {
+        'items': qs,
+        'tso_options': TSO.objects.all(),
+        'status_options': Status.objects.filter(entity_type='версия ИПР'),
+        'year_options': IPRVersion.objects.values_list('year_disclosure', flat=True)
+                            .distinct().order_by('-year_disclosure'),
+        'filter_q': request.GET.get('q', ''),
+        'filter_tso': request.GET.get('tso', ''),
+        'filter_status': request.GET.get('status', ''),
+        'filter_year': str(request.GET.get('year', '')),
+        'filter_approved': request.GET.get('approved', ''),
+        'sort_key': sort_key, 'sort_dir': sort_dir,
+    }
+    return render(request, 'core/ipr_list.html', ctx)
+
+
+IPR_EXPORT_COLUMNS = {
+    'code': ('Код ИПР', lambda v: v.code),
+    'tso': ('ТСО', lambda v: v.tso.short_name),
+    'subject': ('Субъект РФ', lambda v: v.subject_rf.name),
+    'period': ('Период', lambda v: f"{v.year_start}–{v.year_end}"),
+    'year': ('Год раскрытия', lambda v: v.year_disclosure),
+    'version': ('Версия', lambda v: v.version_number),
+    'approved': ('Утверждённая', lambda v: 'Да' if v.is_approved else 'Нет'),
+    'order': ('Приказ',
+              lambda v: f"№ {v.order_number} от {v.order_date.strftime('%d.%m.%Y')}"
+                        if v.order_number and v.order_date else '—'),
+    'status': ('Статус', lambda v: v.status.name if v.status else '—'),
+    'planned': ('Плановая проверка',
+                lambda v: v.planned_check_date.strftime('%d.%m.%Y')
+                          if v.planned_check_date else '—'),
+    'actual': ('Фактическая проверка',
+               lambda v: v.actual_check_date.strftime('%d.%m.%Y')
+                         if v.actual_check_date else '—'),
+    'published': ('Дата публикации',
+                  lambda v: v.publication_date.strftime('%d.%m.%Y')
+                            if v.publication_date else '—'),
+    'created': ('Создана', lambda v: v.created_at.strftime('%d.%m.%Y %H:%M')),
+    'updated': ('Изменена', lambda v: v.updated_at.strftime('%d.%m.%Y %H:%M')),
+    'actions': ('Действия', lambda v: ''),
+}
+
+
+def ipr_export(request):
+    qs = IPRVersion.objects.select_related('tso', 'subject_rf', 'status')
+    qs = _apply_ipr_filters(qs, request)
+    qs, _, _ = _apply_ipr_sort(qs, request)
+
+    cols_param = request.GET.get('cols', '')
+    if cols_param:
+        cols = [c for c in cols_param.split(',') if c in IPR_EXPORT_COLUMNS]
+    else:
+        cols = [c for c in IPR_EXPORT_COLUMNS if c != 'actions']
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Версии ИПР'
+
+    header_font = Font(bold=True)
+    header_fill = PatternFill('solid', fgColor='D9E1F2')
+    for col_idx, col_key in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=IPR_EXPORT_COLUMNS[col_key][0])
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for row_idx, obj in enumerate(qs, start=2):
+        for col_idx, col_key in enumerate(cols, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=IPR_EXPORT_COLUMNS[col_key][1](obj))
+
+    for col_idx, _ in enumerate(cols, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 22
+    ws.freeze_panes = 'A2'
+    ws.row_dimensions[1].height = 30
+
+    filename = f"ipr_versions_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
+
+
+def ipr_create(request):
+    if request.method == 'POST':
+        form = IPRVersionForm(request.POST)
+        if form.is_valid():
+            obj = form.save()
+            messages.success(request, f'Создана версия ИПР: {obj.code}')
+            return redirect('ipr_detail', pk=obj.pk)
+    else:
+        form = IPRVersionForm()
+    return render(request, 'core/ipr_form.html', {
+        'form': form, 'title': 'Новая версия ИПР', 'is_edit': False,
+    })
+
+
+def ipr_detail(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    return render(request, 'core/ipr_detail.html', {
+        'obj': obj,
+        'projects_count': obj.project_versions.count(),
+    })
+
+
+def ipr_edit(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        form = IPRVersionForm(request.POST, instance=obj)
+        if form.is_valid():
+            obj = form.save()
+            messages.success(request, f'Версия ИПР сохранена: {obj.code}')
+            return redirect('ipr_detail', pk=obj.pk)
+    else:
+        form = IPRVersionForm(instance=obj)
+    return render(request, 'core/ipr_form.html', {
+        'form': form, 'title': f'Редактирование: {obj.code}',
+        'obj': obj, 'is_edit': True,
+    })
+
+
+def ipr_delete(request, pk):
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        code = obj.code
+        obj.delete()
+        messages.success(request, f'Версия ИПР удалена: {code}')
+        return redirect('ipr_list')
+    return render(request, 'core/ipr_confirm_delete.html', {'obj': obj})
+
+
+def ipr_copy(request, pk):
+    src = get_object_or_404(IPRVersion, pk=pk)
+    if request.method == 'POST':
+        copy = IPRVersion(
+            tso=src.tso, subject_rf=src.subject_rf,
+            year_start=src.year_start, year_end=src.year_end,
+            year_disclosure=src.year_disclosure,
+            is_approved=False,
+            comparison_approved=src.comparison_approved,
+            comparison_previous=src.comparison_previous,
+            planned_check_date=src.planned_check_date,
+            note=(src.note + '\n\n[Копия с версии ' + src.code + ']').strip(),
+        )
+        try:
+            copy.status = Status.objects.get(entity_type='версия ИПР', code='1')
+        except Status.DoesNotExist:
+            pass
+        copy.save()
+        messages.success(request, f'Создана копия: {copy.code}')
+        return redirect('ipr_edit', pk=copy.pk)
+    return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
+
+
+# ---------- Версии проектов ----------
+
+PROJECT_SORT_FIELDS = {
+    'code': 'code', 'project_code': 'project__project_code',
+    'name': 'name', 'hierarchy': 'hierarchy_node__order',
+    'stage': 'stage', 'year_start': 'year_start', 'year_end': 'year_end',
+    'created': 'created_at', 'updated': 'updated_at',
+}
+
+
+def _apply_project_filters(qs, request):
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(
+            Q(code__icontains=q) |
+            Q(project__project_code__icontains=q) |
+            Q(name__icontains=q)
+        )
+    if request.GET.get('node'):
+        qs = qs.filter(hierarchy_node_id=request.GET['node'])
+    if request.GET.get('stage'):
+        qs = qs.filter(stage=request.GET['stage'])
+    # Фильтр «только без узла» — для поиска проблем после импорта
+    if request.GET.get('no_node') == '1':
+        qs = qs.filter(hierarchy_node__isnull=True, hierarchy_code__gt='')
+    return qs
+
+
+def _apply_project_sort(qs, request):
+    sort_key = request.GET.get('sort', 'code')
+    sort_field = PROJECT_SORT_FIELDS.get(sort_key, 'code')
+    sort_dir = request.GET.get('dir', 'asc')
+    return qs.order_by(('' if sort_dir == 'asc' else '-') + sort_field), sort_key, sort_dir
+
+
+def project_list(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
+    qs = _apply_project_filters(qs, request)
+    qs, sort_key, sort_dir = _apply_project_sort(qs, request)
+
+    ctx = {
+        'ipr': ipr,
+        'items': qs,
+        'node_options': HierarchyNode.objects.order_by('order', 'code'),
+        'stage_choices': ProjectVersion.STAGE_CHOICES,
+        'filter_q': request.GET.get('q', ''),
+        'filter_node': request.GET.get('node', ''),
+        'filter_stage': request.GET.get('stage', ''),
+        'filter_no_node': request.GET.get('no_node', ''),
+        'sort_key': sort_key, 'sort_dir': sort_dir,
+    }
+    return render(request, 'core/project_list.html', ctx)
+
+
+PROJECT_EXPORT_COLUMNS = {
+    'code': ('Код версии', lambda p: p.code),
+    'project_code': ('ID проекта', lambda p: p.project.project_code),
+    'name': ('Наименование', lambda p: p.name),
+    'hierarchy_code': ('Код узла (форма)', lambda p: p.hierarchy_code or '—'),
+    'hierarchy': ('Узел иерархии (справ.)',
+                  lambda p: f"{p.hierarchy_node.code} — {p.hierarchy_node.name}"
+                            if p.hierarchy_node else '—'),
+    'hierarchy_status': ('Статус узла', lambda p: {
+        'ok': 'ОК', 'not_found': 'Не найден', 'wrong_level': 'Неверный уровень',
+        'empty': '—',
+    }.get(p.hierarchy_status, '—')),
+    'stage': ('Стадия', lambda p: p.get_stage_display() if p.stage else '—'),
+    'year_start': ('Год начала', lambda p: p.year_start or '—'),
+    'year_end': ('Год окончания', lambda p: p.year_end or '—'),
+    'created': ('Создан', lambda p: p.created_at.strftime('%d.%m.%Y %H:%M')),
+    'updated': ('Изменён', lambda p: p.updated_at.strftime('%d.%m.%Y %H:%M')),
+}
+
+
+def project_export(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
+    qs = _apply_project_filters(qs, request)
+    qs, _, _ = _apply_project_sort(qs, request)
+
+    cols_param = request.GET.get('cols', '')
+    if cols_param:
+        cols = [c for c in cols_param.split(',') if c in PROJECT_EXPORT_COLUMNS]
+    else:
+        cols = list(PROJECT_EXPORT_COLUMNS.keys())
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Проекты ИПР'
+
+    header_font = Font(bold=True)
+    header_fill = PatternFill('solid', fgColor='D9E1F2')
+    for col_idx, col_key in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][0])
+        cell.font = header_font
+        cell.fill = header_fill
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for row_idx, obj in enumerate(qs, start=2):
+        for col_idx, col_key in enumerate(cols, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][1](obj))
+
+    for col_idx, _ in enumerate(cols, start=1):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 28
+    ws.freeze_panes = 'A2'
+    ws.row_dimensions[1].height = 30
+
+    safe_code = ipr.code.replace(' ', '_').replace(':', '_').replace('(', '').replace(')', '')
+    filename = f"projects_{safe_code}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = HttpResponse(
+        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+    )
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
+
+
+def project_create(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    if request.method == 'POST':
+        form = ProjectVersionForm(request.POST)
+        if form.is_valid():
+            project_code = form.cleaned_data['project_code'].strip()
+            # Найти или создать мастер-проект
+            project, _ = Project.objects.get_or_create(
+                tso=ipr.tso, project_code=project_code,
+            )
+            pv = form.save(commit=False)
+            pv.project = project
+            pv.ipr_version = ipr
+            try:
+                pv.save()
+                messages.success(request, f'Создана версия проекта: {pv.code}')
+                return redirect('project_list', ipr_pk=ipr.pk)
+            except Exception as e:
+                messages.error(request, f'Ошибка сохранения: {e}')
+        else:
+            messages.error(request, 'Проверьте заполнение формы')
+    else:
+        form = ProjectVersionForm()
+    return render(request, 'core/project_form.html', {
+        'form': form, 'ipr': ipr, 'title': 'Новый проект', 'is_edit': False,
+    })
+
+
+def project_edit(request, ipr_pk, pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
+    if request.method == 'POST':
+        form = ProjectVersionForm(request.POST, instance=obj)
+        if form.is_valid():
+            new_code = form.cleaned_data['project_code'].strip()
+            # Если код изменился — ищем/создаём другой мастер-проект
+            if new_code != obj.project.project_code:
+                project, _ = Project.objects.get_or_create(
+                    tso=ipr.tso, project_code=new_code,
+                )
+                obj.project = project
+            obj = form.save(commit=False)
+            obj.save()
+            messages.success(request, f'Проект сохранён: {obj.code}')
+            return redirect('project_list', ipr_pk=ipr.pk)
+    else:
+        form = ProjectVersionForm(instance=obj)
+    return render(request, 'core/project_form.html', {
+        'form': form, 'ipr': ipr, 'obj': obj,
+        'title': f'Редактирование: {obj.code}', 'is_edit': True,
+    })
+
+
+def project_delete(request, ipr_pk, pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
+    if request.method == 'POST':
+        code = obj.code
+        obj.delete()
+        messages.success(request, f'Проект удалён: {code}')
+        return redirect('project_list', ipr_pk=ipr.pk)
+    return render(request, 'core/project_confirm_delete.html', {'ipr': ipr, 'obj': obj})
