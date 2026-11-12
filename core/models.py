@@ -51,8 +51,19 @@ class Status(models.Model):
 
 class RegForm(models.Model):
     DOC_TYPES = [('form', 'Регламентная форма'), ('passport', 'Паспорт')]
+    
+    # НОВОЕ: Тип формы по наличию проектов
+    FORM_TYPE_CHOICES = [
+        ('all_projects', 'С проектами (содержит все проекты)'),
+        ('branch_projects', 'С проектами (ограничена веткой иерархии)'),
+        ('no_projects', 'Без проектов (модель данных ИПР)'),
+    ]
+    
     doc_type = models.CharField(max_length=10, choices=DOC_TYPES, verbose_name="Тип")
+    form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES, default='all_projects', verbose_name="Классификация") # <-- НОВОЕ
     form_number = models.CharField(max_length=2, blank=True, verbose_name="Номер формы")
+    # ... остальные поля остаются без изменений ...   
+   
     sheet_name = models.CharField(max_length=50, blank=True, verbose_name="Название листа (для паспорта)")
     name = models.CharField(max_length=250, verbose_name="Название")
     by_project = models.BooleanField(default=False, verbose_name="Раскрывается по проектам")
@@ -178,8 +189,9 @@ class IPRVersion(models.Model):
 
 
 class Project(models.Model):
-    """Мастер-справочник проектов ТСО (сквозной, не привязан к ИПР)."""
+    """Мастер-справочник проектов ТСО (сквозной, не привязан к версии ИПР)."""
     tso = models.ForeignKey(TSO, on_delete=models.CASCADE, verbose_name="ТСО")
+    subject_rf = models.ForeignKey(SubjectRF, on_delete=models.CASCADE, verbose_name="Субъект РФ") # <-- НОВОЕ
     project_code = models.CharField(max_length=100, verbose_name="Идентификатор проекта от ТСО")
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -187,11 +199,11 @@ class Project(models.Model):
         verbose_name = "Проект (мастер)"
         verbose_name_plural = "Проекты (мастер-справочник)"
         ordering = ['project_code']
-        unique_together = ['tso', 'project_code']
+        # Уникальность теперь по ТСО + Субъект + Код
+        unique_together = ['tso', 'subject_rf', 'project_code'] # <-- ИЗМЕНЕНО
 
     def __str__(self):
-        return f"{self.project_code} ({self.tso.short_name})"
-
+        return f"{self.project_code} ({self.tso.short_name}, {self.subject_rf.name})"
 
 class ProjectVersion(models.Model):
     """Версия проекта в конкретной версии ИПР."""
@@ -275,3 +287,46 @@ class ProjectVersion(models.Model):
         if self.hierarchy_node.project_assign_level != 2:
             return 'wrong_level'
         return 'ok'
+
+    # ==========================================
+# МОДЕЛИ ДЛЯ ЭТАПА 2: ЗАГРУЗКА И ИНТЕРПРЕТАЦИЯ
+# ==========================================
+
+class UploadedForm(models.Model):
+    """Хранит загруженный файл 'как есть' (Staging)."""
+    ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='uploaded_forms', verbose_name="Версия ИПР")
+    reg_form = models.ForeignKey(RegForm, on_delete=models.PROTECT, verbose_name="Тип формы")
+    file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
+    raw_data = models.JSONField(null=True, blank=True, verbose_name="Сырые данные (JSON)")
+    
+    STATUS_CHOICES = [('pending', 'Ожидает'), ('success', 'Успешно'), ('error', 'Ошибка')]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус загрузки")
+    error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
+    uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        verbose_name = "Загруженная форма"
+        verbose_name_plural = "Загруженные формы"
+        unique_together = ['ipr_version', 'reg_form'] # Одна форма - один файл в рамках ИПР
+
+class InterpretedData(models.Model):
+    """Хранит данные, разложенные по проектам."""
+    uploaded_form = models.ForeignKey(UploadedForm, on_delete=models.CASCADE, related_name='interpreted_rows', verbose_name="Исходная форма")
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, verbose_name="Проект")
+    data = models.JSONField(verbose_name="Интерпретированные данные (JSON)")
+    is_valid = models.BooleanField(default=True, verbose_name="Без ошибок")
+    error_message = models.TextField(blank=True, verbose_name="Ошибка интерпретации")
+
+    class Meta:
+        verbose_name = "Интерпретированные данные"
+        verbose_name_plural = "Интерпретированные данные"
+
+class UnifiedProjectData(models.Model):
+    """Единая модель данных проекта (агрегирует данные из всех форм)."""
+    project_version = models.OneToOneField(ProjectVersion, on_delete=models.CASCADE, related_name='unified_data', verbose_name="Версия проекта")
+    data = models.JSONField(verbose_name="Единая модель (JSON)")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        verbose_name = "Единая модель проекта"
+        verbose_name_plural = "Единые модели проектов"
