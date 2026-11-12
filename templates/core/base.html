@@ -16,6 +16,10 @@
         </div>
         
         <nav class="menu">
+            <!-- Возвращаем Главную -->
+            <a href="/" class="menu-item {% if request.path == '/' %}active{% endif %}">
+                <i class="bi bi-house-door"></i> Главная
+            </a>
             <!-- Блок 1: РАБОТА (теперь наверху) -->
             <div class="menu-group collapsible" onclick="toggleMenu('work-menu', this)">
                 <span><i class="bi bi-briefcase"></i> Работа</span> 

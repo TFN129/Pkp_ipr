@@ -187,17 +187,22 @@ def ipr_detail(request, pk):
         'projects_count': obj.project_versions.count(),
     })
 
-
 def ipr_edit(request, pk):
     obj = get_object_or_404(IPRVersion, pk=pk)
+    # Проверяем, пришли ли мы сюда после копирования
+    is_copy = request.GET.get('is_copy') == '1'
+
     if request.method == 'POST':
-        form = IPRVersionForm(request.POST, instance=obj)
+        # Передаем is_copy в форму
+        form = IPRVersionForm(request.POST, instance=obj, is_copy=is_copy)
         if form.is_valid():
             obj = form.save()
             messages.success(request, f'Версия ИПР сохранена: {obj.code}')
             return redirect('ipr_detail', pk=obj.pk)
     else:
-        form = IPRVersionForm(instance=obj)
+        # Передаем is_copy в форму
+        form = IPRVersionForm(instance=obj, is_copy=is_copy)
+    
     return render(request, 'core/ipr_form.html', {
         'form': form, 'title': f'Редактирование: {obj.code}',
         'obj': obj, 'is_edit': True,
@@ -222,8 +227,7 @@ def ipr_copy(request, pk):
             year_start=src.year_start, year_end=src.year_end,
             year_disclosure=src.year_disclosure,
             is_approved=False,
-            comparison_approved=src.comparison_approved,
-            comparison_previous=src.comparison_previous,
+             # ВОТ ЗДЕСЬ МЫ УБРАЛИ comparison_approved и comparison_previous
             planned_check_date=src.planned_check_date,
             note=(src.note + '\n\n[Копия с версии ' + src.code + ']').strip(),
         )

@@ -6,51 +6,71 @@
 <p style="color:#666">Каждая итерация проверки — новая версия с порядковым номером.</p>
 <a href="{% url 'ipr_create' %}" class="btn">+ Создать версию ИПР</a>
 
-<form method="get" class="table-toolbar" id="filter-form">
-    <input type="text" name="q" value="{{ filter_q }}" placeholder="Поиск по коду, ТСО, субъекту…">
+<!-- ЕДИНАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ (Внутри формы) -->
+<form method="get" class="table-toolbar" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin: 16px 0;">
+    
+    <!-- ЛЕВАЯ ЧАСТЬ: Кнопка фильтров и сами фильтры -->
+    <div style="display: flex; gap: 12px; align-items: flex-start;">
+        <button type="button" class="btn btn-secondary" onclick="toggleFilters()" style="white-space: nowrap;">
+            <i class="bi bi-funnel"></i> Фильтры
+        </button>
 
-    <select name="tso">
-        <option value="">Все ТСО</option>
-        {% for t in tso_options %}
-            <option value="{{ t.pk }}" {% if filter_tso == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.short_name }}</option>
-        {% endfor %}
-    </select>
+        <div id="filter-panel" style="display: flex;">
+            <div style="display: flex; gap: 8px; margin: 0; align-items: center; flex-wrap: wrap;">
+                <input type="text" name="q" value="{{ filter_q }}" placeholder="Поиск..." style="width: 180px;">
 
-    <select name="status">
-        <option value="">Все статусы</option>
-        {% for s in status_options %}
-            <option value="{{ s.pk }}" {% if filter_status == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
-        {% endfor %}
-    </select>
+                <select name="tso">
+                    <option value="">Все ТСО</option>
+                    {% for t in tso_options %}
+                        <option value="{{ t.pk }}" {% if filter_tso == t.pk|stringformat:"s" %}selected{% endif %}>{{ t.short_name }}</option>
+                    {% endfor %}
+                </select>
 
-    <select name="year">
-        <option value="">Все годы</option>
-        {% for y in year_options %}
-            <option value="{{ y }}" {% if filter_year == y|stringformat:"s" %}selected{% endif %}>{{ y }}</option>
-        {% endfor %}
-    </select>
+                <select name="status">
+                    <option value="">Все статусы</option>
+                    {% for s in status_options %}
+                        <option value="{{ s.pk }}" {% if filter_status == s.pk|stringformat:"s" %}selected{% endif %}>{{ s.name }}</option>
+                    {% endfor %}
+                </select>
 
-    <select name="approved">
-        <option value="">Утв.: все</option>
-        <option value="1" {% if filter_approved == "1" %}selected{% endif %}>Только утверждённые</option>
-        <option value="0" {% if filter_approved == "0" %}selected{% endif %}>Только неутверждённые</option>
-    </select>
+                <select name="year">
+                    <option value="">Все годы</option>
+                    {% for y in year_options %}
+                        <option value="{{ y }}" {% if filter_year == y|stringformat:"s" %}selected{% endif %}>{{ y }}</option>
+                    {% endfor %}
+                </select>
 
-    <button type="submit" class="btn">Применить</button>
-    <a href="{% url 'ipr_list' %}" class="btn-link">Сбросить</a>
+                <select name="approved">
+                    <option value="">Утв.: все</option>
+                    <option value="1" {% if filter_approved == "1" %}selected{% endif %}>Да</option>
+                    <option value="0" {% if filter_approved == "0" %}selected{% endif %}>Нет</option>
+                </select>
 
-    <span class="spacer"></span>
+                <button type="submit" class="btn">Применить</button>
+                <a href="{% url 'ipr_list' %}" class="btn-link" style="white-space: nowrap;">Сбросить</a>
+            </div>
+        </div>
+    </div>
 
-    <button type="button" class="btn btn-secondary"
-            data-tt-settings="ipr_list">⚙ Настроить столбцы</button>
-    <button type="button" class="btn"
-            data-tt-export="ipr_list"
-            data-tt-export-url="{% url 'ipr_export' %}">⬇ Экспорт в Excel</button>
+    <!-- ПРАВАЯ ЧАСТЬ: Настройки таблицы -->
+    <div style="display: flex; gap: 8px; margin-left: auto;">
+        <!-- ВАЖНО: type="button" чтобы не отправлять форму при клике -->
+        <button type="button" class="btn btn-secondary" data-tt-settings="ipr_list" style="white-space: nowrap;">
+            <i class="bi bi-gear"></i> Настроить столбцы
+        </button>
+        <button type="button" class="btn" data-tt-export="ipr_list" data-tt-export-url="{% url 'ipr_export' %}" style="white-space: nowrap;">
+            <i class="bi bi-download"></i> Экспорт в Excel
+        </button>
+    </div>
 </form>
 
+<!-- ТАБЛИЦА -->
 <table data-table-tools data-table-id="ipr_list">
     <thead>
         <tr>
+            <!-- Действия перенесены влево -->
+            <th data-col="actions" data-label="Действия" style="width: 120px; text-align: center;">Действия</th>
+            
             <th data-col="code"      data-sortable="code"      data-label="Код ИПР">Код ИПР</th>
             <th data-col="tso"       data-sortable="tso"       data-label="ТСО">ТСО</th>
             <th data-col="subject"   data-sortable="subject"   data-label="Субъект РФ">Субъект РФ</th>
@@ -65,12 +85,19 @@
             <th data-col="published" data-sortable="published" data-label="Дата публикации">Дата публикации</th>
             <th data-col="created"   data-sortable="created"   data-label="Создана">Создана</th>
             <th data-col="updated"   data-sortable="updated"   data-label="Изменена">Изменена</th>
-            <th data-col="actions"                            data-label="Действия">Действия</th>
         </tr>
     </thead>
     <tbody>
         {% for item in items %}
         <tr>
+            <!-- Иконки действий -->
+            <td data-col="actions" class="actions-cell" style="text-align: center; white-space: nowrap;">
+                <a href="{% url 'ipr_detail' item.pk %}" title="Просмотр"><i class="bi bi-eye"></i></a>
+                <a href="{% url 'ipr_edit' item.pk %}" title="Редактировать"><i class="bi bi-pencil"></i></a>
+                <a href="{% url 'ipr_copy' item.pk %}" title="Копировать"><i class="bi bi-files"></i></a>
+                <a href="{% url 'ipr_delete' item.pk %}" class="delete" title="Удалить"><i class="bi bi-trash"></i></a>
+            </td>
+
             <td data-col="code"><strong>{{ item.code }}</strong></td>
             <td data-col="tso">{{ item.tso.short_name }}</td>
             <td data-col="subject">{{ item.subject_rf.name }}</td>
@@ -87,12 +114,6 @@
             <td data-col="published">{{ item.publication_date|date:"d.m.Y"|default:"—" }}</td>
             <td data-col="created">{{ item.created_at|date:"d.m.Y H:i" }}</td>
             <td data-col="updated">{{ item.updated_at|date:"d.m.Y H:i" }}</td>
-            <td data-col="actions" style="white-space:nowrap">
-                <a href="{% url 'ipr_detail' item.pk %}">Открыть</a> ·
-                <a href="{% url 'ipr_copy' item.pk %}">Копировать</a> ·
-                <a href="{% url 'ipr_edit' item.pk %}">Ред.</a> ·
-                <a href="{% url 'ipr_delete' item.pk %}" style="color:#c0392b">Удал.</a>
-            </td>
         </tr>
         {% empty %}
         <tr>
@@ -108,17 +129,30 @@
     </tbody>
 </table>
 
+<!-- СКРИПТЫ -->
 <script>
+    // 1. Сброс кэша столбцов (меняем ключ, чтобы скрипт забыл старую структуру)
     (function () {
-        const key = 'tt_prefs_ipr_list';
+        const key = 'tt_prefs_ipr_list_v2'; // Изменили ключ с _ipr_list на _ipr_list_v2
         if (!localStorage.getItem(key)) {
             localStorage.setItem(key, JSON.stringify({
                 hidden: ['actual', 'published', 'updated'],
-                order: []
+                order: [] // Пустой порядок заставит скрипт взять порядок из HTML
             }));
         }
     })();
+
+    // 2. Скрытие/показ фильтров
+    function toggleFilters() {
+        const panel = document.getElementById('filter-panel');
+        if (panel.style.display === 'none') {
+            panel.style.display = 'flex';
+        } else {
+            panel.style.display = 'none';
+        }
+    }
 </script>
 
+<!-- Подключение скрипта таблиц -->
 <script src="{% static 'js/table_tools.js' %}"></script>
 {% endblock %}

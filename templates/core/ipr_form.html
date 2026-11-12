@@ -11,7 +11,9 @@
 
 <form method="post" class="form">
     {% csrf_token %}
-
+{% if is_copy %}
+    <input type="hidden" name="is_copy" value="1">
+{% endif %}
     <h2>Основные данные</h2>
     <div class="form-grid">
         <div class="form-row">
@@ -55,10 +57,18 @@
         <div class="form-row">
             <label>{{ form.comparison_approved.label }}</label>
             {{ form.comparison_approved }}
+            {% if form.comparison_approved.help_text %}
+                <small style="color: #e67e22; margin-top: 4px;"><i class="bi bi-info-circle"></i> {{ form.comparison_approved.help_text }}</small>
+            {% endif %}
+            {% if form.comparison_approved.errors %}<div class="error">{{ form.comparison_approved.errors }}</div>{% endif %}
         </div>
         <div class="form-row">
             <label>{{ form.comparison_previous.label }}</label>
             {{ form.comparison_previous }}
+            {% if form.comparison_previous.help_text %}
+                <small style="color: #e67e22; margin-top: 4px;"><i class="bi bi-info-circle"></i> {{ form.comparison_previous.help_text }}</small>
+            {% endif %}
+            {% if form.comparison_previous.errors %}<div class="error">{{ form.comparison_previous.errors }}</div>{% endif %}
         </div>
     </div>
 

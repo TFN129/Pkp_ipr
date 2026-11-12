@@ -139,14 +139,30 @@ class IPRVersion(models.Model):
         unique_together = ['tso', 'subject_rf', 'year_disclosure', 'version_number']
 
     def save(self, *args, **kwargs):
-        if not self.version_number:
+        # 1. Определяем, изменились ли ключевые поля (ТСО, Субъект, Год раскрытия)
+        is_new = self.pk is None
+        fields_changed = False
+        
+        if not is_new:
+            try:
+                orig = IPRVersion.objects.get(pk=self.pk)
+                if (orig.tso_id != self.tso_id or 
+                    orig.subject_rf_id != self.subject_rf_id or 
+                    orig.year_disclosure != self.year_disclosure):
+                    fields_changed = True
+            except IPRVersion.DoesNotExist:
+                is_new = True
+
+        # 2. Если это новая запись или изменились ключевые поля — пересчитываем версию
+        if is_new or fields_changed:
             max_num = IPRVersion.objects.filter(
                 tso=self.tso,
                 subject_rf=self.subject_rf,
                 year_disclosure=self.year_disclosure,
-            ).aggregate(m=models.Max('version_number'))['m'] or 0
+            ).exclude(pk=self.pk).aggregate(m=models.Max('version_number'))['m'] or 0
             self.version_number = max_num + 1
 
+        # 3. Формируем код
         self.code = (
             f"{self.tso.abbreviation}-"
             f"{self.subject_rf.code:02d}:"

@@ -1,11 +1,25 @@
-"""Django settings для ПКП ИПР ТСО (MVP, локальная версия)."""
+"""
+Django settings для ПКП ИПР ТСО (MVP, локальная версия).
+"""
 from pathlib import Path
+import sys
 
+# 1. Сначала определяем BASE_DIR (папка с кодом)
 BASE_DIR = Path(__file__).resolve().parent.parent
+
+# 2. Затем определяем DATA_DIR (папка для постоянных данных, например, БД)
+if getattr(sys, 'frozen', False):
+    # Запущено как собранный EXE
+    DATA_DIR = Path(sys.executable).parent
+else:
+    # Запущено как обычный Python-скрипт (в VS Code)
+    DATA_DIR = BASE_DIR
 
 SECRET_KEY = 'django-insecure-pkp-ipr-tso-mvp-local-only-change-in-prod'
 DEBUG = True
 ALLOWED_HOSTS = ['127.0.0.1', 'localhost']
+
+# ... дальше идет INSTALLED_APPS и т.д.
 
 INSTALLED_APPS = [
     'django.contrib.admin',
@@ -49,7 +63,7 @@ WSGI_APPLICATION = 'pkp_ipr.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': DATA_DIR / 'db.sqlite3',   # ← было BASE_DIR
     }
 }
 

@@ -21,21 +21,49 @@ class IPRVersionForm(forms.ModelForm):
             'planned_check_date': forms.DateInput(attrs={'type': 'date'}),
             'actual_check_date': forms.DateInput(attrs={'type': 'date'}),
             'note': forms.Textarea(attrs={'rows': 3}),
+            
+            # Настройка полей для ввода годов
+            'year_start': forms.NumberInput(attrs={'min': 2000, 'max': 2100, 'step': 1, 'placeholder': 'Например: 2025'}),
+            'year_end': forms.NumberInput(attrs={'min': 2000, 'max': 2100, 'step': 1, 'placeholder': 'Например: 2030'}),
+            'year_disclosure': forms.NumberInput(attrs={'min': 2000, 'max': 2100, 'step': 1, 'placeholder': 'Например: 2025'}),
         }
 
     def __init__(self, *args, **kwargs):
+        # Забираем параметр is_copy из аргументов (если его нет, то False)
+        is_copy = kwargs.pop('is_copy', False)
+        
         super().__init__(*args, **kwargs)
         instance = kwargs.get('instance')
 
-        self.fields['comparison_approved'].queryset = IPRVersion.objects.filter(is_approved=True)
+        # Если это копия, мы притворяемся, что это создание новой записи
+        is_edit = instance and instance.pk and not is_copy
+
+        if not is_edit:
+            # === РЕЖИМ СОЗДАНИЯ ИЛИ КОПИРОВАНИЯ ===
+            self.fields['comparison_approved'].queryset = IPRVersion.objects.none()
+            self.fields['comparison_approved'].disabled = True
+            self.fields['comparison_approved'].help_text = "Доступно только после сохранения версии ИПР"
+
+            self.fields['comparison_previous'].queryset = IPRVersion.objects.none()
+            self.fields['comparison_previous'].disabled = True
+            self.fields['comparison_previous'].help_text = "Доступно только после сохранения версии ИПР"
+        
+        else:
+            # === РЕЖИМ РЕДАКТИРОВАНИЯ ===
+            self.fields['comparison_approved'].queryset = IPRVersion.objects.filter(
+                tso=instance.tso,
+                subject_rf=instance.subject_rf,
+                year_start=instance.year_start - 1,
+                is_approved=True
+            )
+            self.fields['comparison_previous'].queryset = IPRVersion.objects.filter(
+                tso=instance.tso,
+                subject_rf=instance.subject_rf,
+                year_disclosure=instance.year_disclosure
+            ).exclude(pk=instance.pk)
+
         self.fields['comparison_approved'].empty_label = "— не выбрано —"
-
-        previous_qs = IPRVersion.objects.all()
-        if instance and instance.pk:
-            previous_qs = previous_qs.exclude(pk=instance.pk)
-        self.fields['comparison_previous'].queryset = previous_qs
         self.fields['comparison_previous'].empty_label = "— не выбрано —"
-
     def clean(self):
         cleaned = super().clean()
         ys = cleaned.get('year_start')
