@@ -1,19 +1,32 @@
 {% extends "core/base.html" %}
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
+
+<!-- Навигация (хлебные крошки) -->
+<p style="margin-bottom: 16px;">
+    <a href="{% url 'ipr_list' %}"><i class="bi bi-arrow-left"></i> К списку версий</a>
+    {% if not is_readonly and obj %}
+        | <a href="{% url 'ipr_detail' obj.pk %}"><i class="bi bi-eye"></i> Режим просмотра</a>
+    {% endif %}
+</p>
+
 <h1>{{ title }}</h1>
 
+<!-- Вывод общих ошибок формы -->
 {% if form.non_field_errors %}
 <div class="alert alert-error">
     {{ form.non_field_errors }}
 </div>
 {% endif %}
 
-<form method="post" class="form">
+<form method="post" class="form" id="ipr-form">
     {% csrf_token %}
-{% if is_copy %}
-    <input type="hidden" name="is_copy" value="1">
-{% endif %}
+    
+    <!-- Скрытое поле для передачи флага копирования (чтобы поля оставались серыми при сохранении копии) -->
+    {% if is_copy %}
+        <input type="hidden" name="is_copy" value="1">
+    {% endif %}
+
     <h2>Основные данные</h2>
     <div class="form-grid">
         <div class="form-row">
@@ -46,9 +59,11 @@
         </div>
         <div class="form-row">
             <label>{{ form.order_number.label }}</label>{{ form.order_number }}
+            {% if form.order_number.errors %}<div class="error">{{ form.order_number.errors }}</div>{% endif %}
         </div>
         <div class="form-row">
             <label>{{ form.order_date.label }}</label>{{ form.order_date }}
+            {% if form.order_date.errors %}<div class="error">{{ form.order_date.errors }}</div>{% endif %}
         </div>
     </div>
 
@@ -90,9 +105,39 @@
         {{ form.note }}
     </div>
 
-    <div style="margin-top:24px">
-        <button type="submit" class="btn">{% if is_edit %}Сохранить{% else %}Создать{% endif %}</button>
-        <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
+    <!-- БЛОК КНОПОК (Меняется в зависимости от режима) -->
+    <div class="form-actions">
+        {% if is_readonly %}
+            <!-- Режим ПРОСМОТРА -->
+            <a href="{% url 'ipr_edit' obj.pk %}" class="btn"><i class="bi bi-pencil"></i> Редактировать</a>
+            <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Вернуться к списку</a>
+        {% else %}
+            <!-- Режим РЕДАКТИРОВАНИЯ -->
+            <button type="submit" name="action" value="save" class="btn">
+                <i class="bi bi-save"></i> Сохранить
+            </button>
+            <button type="submit" name="action" value="save_and_exit" class="btn btn-success">
+                <i class="bi bi-box-arrow-right"></i> Сохранить и выйти
+            </button>
+            
+            <!-- Кнопка Отмены: возвращает на просмотр, если есть ID, или в список, если это создание -->
+            {% if obj %}
+                <a href="{% url 'ipr_detail' obj.pk %}" class="btn btn-secondary" onclick="return confirmCancel();">
+                    <i class="bi bi-x-circle"></i> Отмена
+                </a>
+            {% else %}
+                <a href="{% url 'ipr_list' %}" class="btn btn-secondary" onclick="return confirmCancel();">
+                    <i class="bi bi-x-circle"></i> Отмена
+                </a>
+            {% endif %}
+        {% endif %}
     </div>
 </form>
+
+<script>
+    // Скрипт для подтверждения выхода без сохранения
+    function confirmCancel() {
+        return confirm('Вы уверены, что хотите выйти без сохранения? Внесенные изменения будут потеряны.');
+    }
+</script>
 {% endblock %}

@@ -21,4 +21,7 @@ urlpatterns = [
     path('ipr/<int:ipr_pk>/projects/new/', views.project_create, name='project_create'),
     path('ipr/<int:ipr_pk>/projects/<int:pk>/edit/', views.project_edit, name='project_edit'),
     path('ipr/<int:ipr_pk>/projects/<int:pk>/delete/', views.project_delete, name='project_delete'),
+        # Служебные
+    path('shutdown/', views.shutdown_app, name='shutdown_app'),
+    
 ]

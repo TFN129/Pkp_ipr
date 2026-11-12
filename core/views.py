@@ -1,3 +1,7 @@
+import os
+import threading
+import time
+from django.db import connections
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
 from django.db.models import Q, Max
@@ -179,34 +183,58 @@ def ipr_create(request):
         'form': form, 'title': 'Новая версия ИПР', 'is_edit': False,
     })
 
-
 def ipr_detail(request, pk):
+    """Открытие карточки в режиме ПРОСМОТРА (только чтение)."""
     obj = get_object_or_404(IPRVersion, pk=pk)
-    return render(request, 'core/ipr_detail.html', {
-        'obj': obj,
-        'projects_count': obj.project_versions.count(),
+    form = IPRVersionForm(instance=obj)
+    
+    # Делаем все поля формы неактивными (серыми)
+    for field in form.fields.values():
+        field.disabled = True 
+        
+    return render(request, 'core/ipr_form.html', {
+        'form': form, 
+        'title': f'Просмотр ИПР: {obj.code}', 
+        'obj': obj, 
+        'is_edit': False, 
+        'is_readonly': True
     })
 
+
 def ipr_edit(request, pk):
+    """Открытие карточки в режиме РЕДАКТИРОВАНИЯ."""
     obj = get_object_or_404(IPRVersion, pk=pk)
-    # Проверяем, пришли ли мы сюда после копирования
-    is_copy = request.GET.get('is_copy') == '1'
+    
+    # Проверяем, пришли ли мы сюда после копирования (в URL или в самой форме)
+    is_copy = request.GET.get('is_copy') == '1' or request.POST.get('is_copy') == '1'
 
     if request.method == 'POST':
-        # Передаем is_copy в форму
         form = IPRVersionForm(request.POST, instance=obj, is_copy=is_copy)
         if form.is_valid():
             obj = form.save()
             messages.success(request, f'Версия ИПР сохранена: {obj.code}')
-            return redirect('ipr_detail', pk=obj.pk)
+            
+            # Читаем, какую кнопку нажал пользователь
+            action = request.POST.get('action')
+            if action == 'save_and_exit':
+                return redirect('ipr_list') # Кнопка "Сохранить и выйти"
+            
+            # Если нажали просто "Сохранить", остаемся в карточке (перекидываем в режим просмотра)
+            return redirect('ipr_detail', pk=obj.pk) 
+        else:
+            messages.error(request, 'Пожалуйста, исправьте ошибки в форме.')
     else:
-        # Передаем is_copy в форму
         form = IPRVersionForm(instance=obj, is_copy=is_copy)
     
     return render(request, 'core/ipr_form.html', {
-        'form': form, 'title': f'Редактирование: {obj.code}',
-        'obj': obj, 'is_edit': True,
+        'form': form, 
+        'title': f'Редактирование: {obj.code}',
+        'obj': obj, 
+        'is_edit': True,
+        'is_copy': is_copy,
+        'is_readonly': False # Разрешаем редактирование
     })
+
 
 
 def ipr_delete(request, pk):
@@ -421,3 +449,20 @@ def project_delete(request, ipr_pk, pk):
         messages.success(request, f'Проект удалён: {code}')
         return redirect('project_list', ipr_pk=ipr.pk)
     return render(request, 'core/project_confirm_delete.html', {'ipr': ipr, 'obj': obj})
+
+
+from django.db import connections
+
+def shutdown_app(request):
+    """Безопасное завершение работы сервера."""
+    
+    def kill_server():
+        time.sleep(1.5) 
+        print("Завершение работы приложения...")
+        # 1. Корректно закрываем соединения с БД
+        connections.close_all()
+        # 2. Завершаем процесс
+        os._exit(0) 
+        
+    threading.Thread(target=kill_server, daemon=True).start()
+    return render(request, 'core/shutdown.html')

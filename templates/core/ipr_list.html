@@ -6,10 +6,9 @@
 <p style="color:#666">Каждая итерация проверки — новая версия с порядковым номером.</p>
 <a href="{% url 'ipr_create' %}" class="btn">+ Создать версию ИПР</a>
 
-<!-- ЕДИНАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ (Внутри формы) -->
+<!-- ЕДИНАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ -->
 <form method="get" class="table-toolbar" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin: 16px 0;">
     
-    <!-- ЛЕВАЯ ЧАСТЬ: Кнопка фильтров и сами фильтры -->
     <div style="display: flex; gap: 12px; align-items: flex-start;">
         <button type="button" class="btn btn-secondary" onclick="toggleFilters()" style="white-space: nowrap;">
             <i class="bi bi-funnel"></i> Фильтры
@@ -52,9 +51,7 @@
         </div>
     </div>
 
-    <!-- ПРАВАЯ ЧАСТЬ: Настройки таблицы -->
     <div style="display: flex; gap: 8px; margin-left: auto;">
-        <!-- ВАЖНО: type="button" чтобы не отправлять форму при клике -->
         <button type="button" class="btn btn-secondary" data-tt-settings="ipr_list" style="white-space: nowrap;">
             <i class="bi bi-gear"></i> Настроить столбцы
         </button>
@@ -68,9 +65,7 @@
 <table data-table-tools data-table-id="ipr_list">
     <thead>
         <tr>
-            <!-- Действия перенесены влево -->
             <th data-col="actions" data-label="Действия" style="width: 120px; text-align: center;">Действия</th>
-            
             <th data-col="code"      data-sortable="code"      data-label="Код ИПР">Код ИПР</th>
             <th data-col="tso"       data-sortable="tso"       data-label="ТСО">ТСО</th>
             <th data-col="subject"   data-sortable="subject"   data-label="Субъект РФ">Субъект РФ</th>
@@ -90,7 +85,6 @@
     <tbody>
         {% for item in items %}
         <tr>
-            <!-- Иконки действий -->
             <td data-col="actions" class="actions-cell" style="text-align: center; white-space: nowrap;">
                 <a href="{% url 'ipr_detail' item.pk %}" title="Просмотр"><i class="bi bi-eye"></i></a>
                 <a href="{% url 'ipr_edit' item.pk %}" title="Редактировать"><i class="bi bi-pencil"></i></a>
@@ -129,30 +123,17 @@
     </tbody>
 </table>
 
-<!-- СКРИПТЫ -->
 <script>
-    // 1. Сброс кэша столбцов (меняем ключ, чтобы скрипт забыл старую структуру)
     (function () {
-        const key = 'tt_prefs_ipr_list_v2'; // Изменили ключ с _ipr_list на _ipr_list_v2
+        const key = 'tt_prefs_ipr_list_v2';
         if (!localStorage.getItem(key)) {
-            localStorage.setItem(key, JSON.stringify({
-                hidden: ['actual', 'published', 'updated'],
-                order: [] // Пустой порядок заставит скрипт взять порядок из HTML
-            }));
+            localStorage.setItem(key, JSON.stringify({ hidden: ['actual', 'published', 'updated'], order: [] }));
         }
     })();
-
-    // 2. Скрытие/показ фильтров
     function toggleFilters() {
         const panel = document.getElementById('filter-panel');
-        if (panel.style.display === 'none') {
-            panel.style.display = 'flex';
-        } else {
-            panel.style.display = 'none';
-        }
+        if (panel.style.display === 'none') { panel.style.display = 'flex'; } else { panel.style.display = 'none'; }
     }
 </script>
-
-<!-- Подключение скрипта таблиц -->
 <script src="{% static 'js/table_tools.js' %}"></script>
 {% endblock %}
