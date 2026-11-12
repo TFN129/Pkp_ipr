@@ -1,0 +1,154 @@
+{% extends "core/base.html" %}
+{% block title %}Загрузка форм: {{ ipr.code }}{% endblock %}
+{% block content %}
+
+<!-- Панель закладок -->
+<div style="display: flex; border-bottom: 2px solid #e1e4e8; margin-bottom: 20px;">
+    <!-- Ссылка на Основные данные -->
+    <a href="{% url 'ipr_detail' ipr.pk %}" style="padding: 10px 20px; border-bottom: 2px solid transparent; color: #7f8c8d; text-decoration: none; margin-bottom: -2px;">
+        <i class="bi bi-file-earmark-text"></i> Основные данные
+    </a>
+    <!-- Активная закладка -->
+    <div style="padding: 10px 20px; border-bottom: 2px solid #2980b9; color: #2980b9; font-weight: 600; cursor: default;">
+        <i class="bi bi-cloud-arrow-up"></i> Загрузка и интерпретация
+    </div>
+</div>
+
+<!-- Навигация -->
+<p style="margin-bottom: 16px;">
+    <a href="{% url 'ipr_detail' ipr.pk %}"><i class="bi bi-arrow-left"></i> Вернуться в карточку ИПР</a>
+</p>
+
+<h1>Загрузка и интерпретация: <span style="color: #2980b9;">{{ ipr.code }}</span></h1>
+<p style="color: #666;">ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год: {{ ipr.year_disclosure }}</p>
+
+<!-- Верхняя панель действий -->
+<div style="display: flex; gap: 12px; margin: 24px 0;">
+    <button type="button" class="btn" onclick="alert('Функция массовой загрузки из папки в разработке')">
+        <i class="bi bi-folder-symlink"></i> Загрузить пакет из папки
+    </button>
+    <button type="button" class="btn btn-secondary" onclick="alert('Функция массовой интерпретации в разработке')">
+        <i class="bi bi-gear-wide-connected"></i> Запустить интерпретацию всех
+    </button>
+    <button type="button" class="btn btn-danger" onclick="alert('Функция очистки в разработке')">
+        <i class="bi bi-trash"></i> Очистить все данные
+    </button>
+</div>
+
+<!-- Таблица форм -->
+<!-- Таблица форм -->
+<table style="margin-top: 16px;">
+    <thead>
+        <tr>
+            <th>Форма</th>
+            <th>Тип</th>
+            <th>Всего проектов</th>
+            <th>С ошибками</th>
+            <th>Статус загрузки</th>
+            <th>Статус интерпретации</th>
+            <th style="width: 250px;">Действия</th>
+            <th>Загруженный файл</th> <!-- Перенесли в конец -->
+        </tr>
+    </thead>
+    <tbody>
+        {% for row in form_rows %}
+        <tr>
+            <td>
+                <strong>
+                {% if row.form.doc_type == 'passport' %}
+                    Паспорт: {{ row.form.sheet_name }}
+                {% else %}
+                    Форма {{ row.form.form_number }}
+                {% endif %}
+                </strong>
+                <div style="font-size: 11px; color: #888;">{{ row.form.name|truncatechars:50 }}</div>
+            </td>
+            <td>
+                {% if row.form.form_type == 'all_projects' %}
+                    <span style="color: #27ae60;">С проектами (все)</span>
+                {% elif row.form.form_type == 'branch_projects' %}
+                    <span style="color: #e67e22;">С проектами (ветка)</span>
+                {% else %}
+                    <span style="color: #7f8c8d;">Без проектов</span>
+                {% endif %}
+            </td>
+            
+            <!-- Данные о прогрессе -->
+            <td>{{ row.upload.progress_total|default:"—" }}</td>
+            <td>
+                {% if row.upload.status == 'error' %}
+                    <span style="color: #c0392b; font-weight: bold;">Есть ошибки</span>
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+            
+            <!-- Статус загрузки -->
+            <td>
+                {% if not row.upload %}
+                    <span style="color: #95a5a6;"><i class="bi bi-dash-circle"></i> Не начато</span>
+                {% elif row.upload.status == 'success' %}
+                    <span style="color: #27ae60;"><i class="bi bi-check-circle"></i> Загружено</span>
+                {% elif row.upload.status == 'error' %}
+                    <span style="color: #c0392b;"><i class="bi bi-x-circle"></i> Ошибка чтения</span>
+                {% else %}
+                    <span style="color: #f39c12;"><i class="bi bi-hourglass-split"></i> В процессе</span>
+                {% endif %}
+            </td>
+            
+            <!-- Статус интерпретации -->
+            <td>
+                {% if not row.upload or row.upload.status != 'success' %}
+                    <span style="color: #bdc3c7;">—</span>
+                {% elif row.is_uploaded %}
+                    <span style="color: #f39c12;">Ожидает</span>
+                {% endif %}
+            </td>
+            
+            <!-- Кнопки действий -->
+            <td style="white-space: nowrap;">
+                <!-- Скрытая форма для загрузки файла -->
+                <form id="upload-form-{{ row.form.id }}" action="{% url 'upload_form_file' ipr.pk row.form.id %}" method="post" enctype="multipart/form-data" style="display: none;">
+                    {% csrf_token %}
+                    <input type="file" name="file" id="file-input-{{ row.form.id }}" onchange="document.getElementById('upload-form-{{ row.form.id }}').submit();">
+                </form>
+
+                <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 12px;" title="Загрузить файл" 
+                        onclick="document.getElementById('file-input-{{ row.form.id }}').click()">
+                    <i class="bi bi-upload"></i> Загрузить
+                </button>
+                
+                {% if row.is_uploaded %}
+                <button type="button" class="btn" style="padding: 4px 8px; font-size: 12px; background: #27ae60;" title="Интерпретировать" onclick="alert('Интерпретация в разработке')">
+                    <i class="bi bi-play-circle"></i> Интерпретировать
+                </button>
+                {% endif %}
+                
+                {% if row.upload %}
+                <button type="button" class="btn btn-danger" style="padding: 4px 8px; font-size: 12px;" title="Очистить" onclick="alert('Очистка в разработке')">
+                    <i class="bi bi-trash"></i>
+                </button>
+                {% endif %}
+            </td>
+
+            <!-- Имя файла (в самом конце) -->
+            <td style="max-width: 200px; word-wrap: break-word; font-size: 12px; color: #555;">
+                {% if row.upload and row.upload.file_name %}
+                    <i class="bi bi-file-earmark-excel" style="color: #27ae60;"></i> {{ row.upload.file_name }}
+                {% else %}
+                    —
+                {% endif %}
+            </td>
+
+        </tr>
+        {% empty %}
+        <tr>
+            <td colspan="8" style="text-align: center; color: #999; padding: 32px;">
+                В справочнике нет настроенных регламентных форм.
+            </td>
+        </tr>
+        {% endfor %}
+    </tbody>
+</table>
+
+{% endblock %}

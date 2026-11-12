@@ -32,18 +32,21 @@ class Command(BaseCommand):
             Status.objects.get_or_create(entity_type=et, code=code, defaults={'name': name})
 
         # Регламентные формы (MVP: 2, 3, 4, 17)
-        for dt, num, sheet, name, by_proj, by_year, all_proj in [
-            ('form', '2', '', 'Форма 2. План финансирования капитальных вложений', True, False, True),
-            ('form', '3', '', 'Форма 3. План освоения капитальных вложений', True, False, True),
-            ('form', '4', '', 'Форма 4. План ввода основных средств', True, False, True),
-            ('form', '17', '', 'Форма 17. Индексы-дефляторы', False, True, False),
+        for dt, num, sheet, name, f_type, by_year in [
+            ('form', '2', '', 'Форма 2. План финансирования капитальных вложений', 'all_projects', False),
+            ('form', '3', '', 'Форма 3. План освоения капитальных вложений', 'all_projects', False),
+            ('form', '4', '', 'Форма 4. План ввода основных средств', 'all_projects', False),
+            ('form', '17', '', 'Форма 17. Индексы-дефляторы', 'no_projects', True),
         ]:
-            RegForm.objects.get_or_create(
+            RegForm.objects.update_or_create(
                 doc_type=dt, form_number=num,
-                defaults={'name': name, 'by_project': by_proj,
-                          'by_year': by_year, 'contains_all_projects': all_proj},
+                defaults={
+                    'name': name, 
+                    'form_type': f_type,
+                    'by_year': by_year,
+                    'is_active': True,  # <--- ВОТ ЭТА СТРОКА
+                },
             )
-
         # Иерархия ИПР (упрощённый набор узлов, встречающихся в наших формах)
         nodes = [
             ('0', 'ВСЕГО по инвестиционной программе, в том числе:', None, 1, 0),

@@ -2,6 +2,20 @@
 {% block title %}{{ title }}{% endblock %}
 {% block content %}
 
+<!-- Панель закладок -->
+<div style="display: flex; border-bottom: 2px solid #e1e4e8; margin-bottom: 20px;">
+    <!-- Активная закладка (Основные данные) -->
+    <div style="padding: 10px 20px; border-bottom: 2px solid #2980b9; color: #2980b9; font-weight: 600; cursor: default;">
+        <i class="bi bi-file-earmark-text"></i> Основные данные
+    </div>
+    <!-- Ссылка на вторую закладку (только в режиме просмотра) -->
+    {% if obj %}
+    <a href="{% url 'ipr_upload_list' obj.pk %}" style="padding: 10px 20px; border-bottom: 2px solid transparent; color: #7f8c8d; text-decoration: none; margin-bottom: -2px;">
+        <i class="bi bi-cloud-arrow-up"></i> Загрузка и интерпретация
+    </a>
+    {% endif %}
+</div>
+
 <!-- Навигация (хлебные крошки) -->
 <p style="margin-bottom: 16px;">
     <a href="{% url 'ipr_list' %}"><i class="bi bi-arrow-left"></i> К списку версий</a>

@@ -1,6 +1,11 @@
 import os
 import threading
 import time
+import openpyxl
+import json
+from io import BytesIO
+
+
 from django.db import connections
 from django.shortcuts import render, redirect, get_object_or_404
 from django.contrib import messages
@@ -14,6 +19,7 @@ from openpyxl.styles import Font, PatternFill, Alignment
 from .models import (
     TSO, SubjectRF, Status, RegForm, HierarchyNode,
     IPRVersion, Project, ProjectVersion,
+    UploadedForm, InterpretedData, UnifiedProjectData,  # <--- Добавили эти три
 )
 from .forms import IPRVersionForm, ProjectVersionForm
 
@@ -268,7 +274,30 @@ def ipr_copy(request, pk):
         return redirect('ipr_edit', pk=copy.pk)
     return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
 
-
+# новое
+def ipr_upload_list(request, pk):
+    """Экран загрузки и интерпретации форм для конкретной версии ИПР."""
+    ipr = get_object_or_404(IPRVersion, pk=pk)
+    
+    # Получаем все активные формы из справочника
+    forms = RegForm.objects.filter(is_active=True).order_by('doc_type', 'form_number')    
+    # Получаем уже загруженные файлы для этой ИПР
+    uploaded_data = {u.reg_form_id: u for u in UploadedForm.objects.filter(ipr_version=ipr)}
+    
+    # Объединяем справочник форм и данные о загрузке для удобства шаблона
+    form_rows = []
+    for form in forms:
+        upload = uploaded_data.get(form.id)
+        form_rows.append({
+            'form': form,
+            'upload': upload,
+            'is_uploaded': upload is not None and upload.status == 'success'
+        })
+        
+    return render(request, 'core/ipr_upload.html', {
+        'ipr': ipr,
+        'form_rows': form_rows
+    })#
 # ---------- Версии проектов ----------
 
 PROJECT_SORT_FIELDS = {
@@ -466,3 +495,47 @@ def shutdown_app(request):
         
     threading.Thread(target=kill_server, daemon=True).start()
     return render(request, 'core/shutdown.html')
+
+def upload_form_file(request, ipr_pk, form_id):
+    """Принимает Excel-файл и сохраняет его 'как есть' в JSON."""
+    if request.method == 'POST' and request.FILES.get('file'):
+        ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+        form = get_object_or_404(RegForm, pk=form_id)
+        file = request.FILES['file']
+        
+        try:
+            # Читаем Excel
+            wb = openpyxl.load_workbook(file, data_only=True)
+            sheet = wb.active
+            
+            # Превращаем в список списков (строки и ячейки)
+            raw_data = []
+            for row in sheet.iter_rows(values_only=True):
+                # Преобразуем None в пустые строки, чтобы JSON не ругался
+                clean_row = [str(cell) if cell is not None else "" for cell in row]
+                raw_data.append(clean_row)
+                
+            # Сохраняем или обновляем запись
+            upload, created = UploadedForm.objects.update_or_create(
+                ipr_version=ipr,
+                reg_form=form,
+                defaults={
+                    'file_name': file.name,
+                    'raw_data': raw_data,
+                    'status': 'success',
+                    'error_log': '',
+                    'progress_total': len(raw_data)
+                }
+            )
+            messages.success(request, f'Файл {file.name} успешно загружен (строк: {len(raw_data)}).')
+            
+        except Exception as e:
+            # Если файл битый или не Excel
+            UploadedForm.objects.update_or_create(
+                ipr_version=ipr,
+                reg_form=form,
+                defaults={'status': 'error', 'error_log': str(e)}
+            )
+            messages.error(request, f'Ошибка при чтении файла: {e}')
+            
+    return redirect('ipr_upload_list', pk=ipr_pk)

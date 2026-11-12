@@ -23,15 +23,26 @@ class StatusAdmin(admin.ModelAdmin):
     list_display = ('entity_type', 'code', 'name')
     list_filter = ('entity_type',)
 
-
 @admin.register(RegForm)
 class RegFormAdmin(admin.ModelAdmin):
     list_display = (
         'doc_type', 'form_number', 'sheet_name', 'name',
-        'by_project', 'by_year', 'contains_all_projects',
+        'form_type', 'hierarchy_node', 'by_year', 'is_active', # <-- Добавили
     )
-    list_filter = ('doc_type', 'by_project', 'by_year', 'contains_all_projects')
-
+    list_filter = ('doc_type', 'form_type', 'by_year', 'is_active') # <-- Добавили
+    
+    fieldsets = (
+        ('Основная информация', {
+            'fields': ('doc_type', 'form_number', 'sheet_name', 'name')
+        }),
+        ('Настройки раскрытия данных', {
+            'fields': ('form_type', 'hierarchy_node', 'by_year'),
+            'description': 'Укажите тип формы и, при необходимости, ветку иерархии.'
+        }),
+        ('Статус', { # <-- Новая группа
+            'fields': ('is_active',)
+        }),
+    )
 
 @admin.register(HierarchyNode)
 class HierarchyNodeAdmin(admin.ModelAdmin):

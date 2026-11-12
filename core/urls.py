@@ -11,6 +11,10 @@ urlpatterns = [
     path('ipr/export/', views.ipr_export, name='ipr_export'),
     path('ipr/new/', views.ipr_create, name='ipr_create'),
     path('ipr/<int:pk>/', views.ipr_detail, name='ipr_detail'),
+# новое
+path('ipr/<int:ipr_pk>/upload/<int:form_id>/', views.upload_form_file, name='upload_form_file'),    
+    path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
+#
     path('ipr/<int:pk>/edit/', views.ipr_edit, name='ipr_edit'),
     path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
     path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),

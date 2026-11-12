@@ -52,7 +52,6 @@ class Status(models.Model):
 class RegForm(models.Model):
     DOC_TYPES = [('form', 'Регламентная форма'), ('passport', 'Паспорт')]
     
-    # НОВОЕ: Тип формы по наличию проектов
     FORM_TYPE_CHOICES = [
         ('all_projects', 'С проектами (содержит все проекты)'),
         ('branch_projects', 'С проектами (ограничена веткой иерархии)'),
@@ -60,19 +59,29 @@ class RegForm(models.Model):
     ]
     
     doc_type = models.CharField(max_length=10, choices=DOC_TYPES, verbose_name="Тип")
-    form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES, default='all_projects', verbose_name="Классификация") # <-- НОВОЕ
+    form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES, default='all_projects', verbose_name="Классификация")
+    
+    # ВОТ ЭТОГО ПОЛЯ, СКОРЕЕ ВСЕГО, НЕ ХВАТАЕТ:
+    hierarchy_node = models.ForeignKey(
+        "HierarchyNode", on_delete=models.SET_NULL, 
+        null=True, blank=True, 
+        verbose_name="Узел иерархии (для ветки)",
+        help_text="Заполняется только если выбрана классификация 'ограничена веткой'"
+    )
+    
     form_number = models.CharField(max_length=2, blank=True, verbose_name="Номер формы")
-    # ... остальные поля остаются без изменений ...   
-   
     sheet_name = models.CharField(max_length=50, blank=True, verbose_name="Название листа (для паспорта)")
     name = models.CharField(max_length=250, verbose_name="Название")
-    by_project = models.BooleanField(default=False, verbose_name="Раскрывается по проектам")
+    
     by_year = models.BooleanField(default=False, verbose_name="Раскрывается по годам")
-    contains_all_projects = models.BooleanField(
-        default=True,
-        verbose_name="Содержит все проекты ИПР"
+    
+    # И это поле тоже должно быть здесь:
+    is_active = models.BooleanField(
+        default=True, 
+        verbose_name="Использовать для загрузки",
+        help_text="Снимите галочку, чтобы скрыть форму из списка доступных для загрузки"
     )
-
+    
     class Meta:
         verbose_name = "Регламентная форма"
         verbose_name_plural = "Регламентные формы"
@@ -82,7 +91,6 @@ class RegForm(models.Model):
         if self.doc_type == 'form':
             return f"Форма {self.form_number}: {self.name[:60]}"
         return f"Паспорт, лист «{self.sheet_name}»"
-
 
 class HierarchyNode(models.Model):
     code = models.CharField(max_length=20, unique=True, verbose_name="Номер группы")
@@ -304,6 +312,10 @@ class UploadedForm(models.Model):
     error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
+# <-- НОВОЕ: Поля для прогресс-бара
+    progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
+    progress_total = models.IntegerField(default=0, verbose_name="Всего строк")
+    
     class Meta:
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
