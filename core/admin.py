@@ -1,8 +1,8 @@
 from django.contrib import admin
-
 from .models import (
     TSO, SubjectRF, Status, RegForm, HierarchyNode,
     IPRVersion, Project, ProjectVersion,
+    UploadedForm, InterpretedData, UnifiedProjectData, # <-- Добавили новые модели для импорта
 )
 
 
@@ -23,26 +23,29 @@ class StatusAdmin(admin.ModelAdmin):
     list_display = ('entity_type', 'code', 'name')
     list_filter = ('entity_type',)
 
+
 @admin.register(RegForm)
 class RegFormAdmin(admin.ModelAdmin):
     list_display = (
         'doc_type', 'form_number', 'sheet_name', 'name',
-        'form_type', 'hierarchy_node', 'by_year', 'is_active', # <-- Добавили
+        'form_type', 'hierarchy_node', 'by_year', 'is_active', 'year_offsets',
     )
-    list_filter = ('doc_type', 'form_type', 'by_year', 'is_active') # <-- Добавили
+    list_filter = ('doc_type', 'form_type', 'by_year', 'is_active')
+    search_fields = ('name', 'form_number', 'sheet_name')
     
     fieldsets = (
         ('Основная информация', {
             'fields': ('doc_type', 'form_number', 'sheet_name', 'name')
         }),
         ('Настройки раскрытия данных', {
-            'fields': ('form_type', 'hierarchy_node', 'by_year'),
-            'description': 'Укажите тип формы и, при необходимости, ветку иерархии.'
+            'fields': ('form_type', 'hierarchy_node', 'by_year', 'year_offsets'),
+            'description': 'Укажите тип формы, ветку иерархии и годы для загрузки (через запятую или ALL).'
         }),
-        ('Статус', { # <-- Новая группа
+        ('Статус', {
             'fields': ('is_active',)
         }),
     )
+
 
 @admin.register(HierarchyNode)
 class HierarchyNodeAdmin(admin.ModelAdmin):
@@ -69,8 +72,8 @@ class IPRVersionAdmin(admin.ModelAdmin):
 
 @admin.register(Project)
 class ProjectAdmin(admin.ModelAdmin):
-    list_display = ('project_code', 'tso', 'created_at')
-    list_filter = ('tso',)
+    list_display = ('project_code', 'tso', 'subject_rf', 'created_at')
+    list_filter = ('tso', 'subject_rf')
     search_fields = ('project_code',)
 
 
@@ -84,3 +87,21 @@ class ProjectVersionAdmin(admin.ModelAdmin):
     list_filter = ('stage', 'ipr_version', 'hierarchy_node')
     search_fields = ('code', 'name', 'project__project_code', 'hierarchy_code')
     readonly_fields = ('code', 'version_number', 'created_at', 'updated_at')
+
+
+# --- Админки для таблиц импорта (Этап 2) ---
+
+@admin.register(UploadedForm)
+class UploadedFormAdmin(admin.ModelAdmin):
+    list_display = ('ipr_version', 'reg_form', 'disclosure_year', 'file_name', 'status', 'uploaded_at')
+    list_filter = ('status', 'ipr_version', 'reg_form')
+
+
+@admin.register(InterpretedData)
+class InterpretedDataAdmin(admin.ModelAdmin):
+    list_display = ('uploaded_form', 'project', 'is_valid')
+
+
+@admin.register(UnifiedProjectData)
+class UnifiedProjectDataAdmin(admin.ModelAdmin):
+    list_display = ('project_version', 'updated_at')
