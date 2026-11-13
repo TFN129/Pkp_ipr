@@ -11,21 +11,23 @@ urlpatterns = [
     path('ipr/export/', views.ipr_export, name='ipr_export'),
     path('ipr/new/', views.ipr_create, name='ipr_create'),
     path('ipr/<int:pk>/', views.ipr_detail, name='ipr_detail'),
-# новое
-path('ipr/<int:ipr_pk>/upload/<int:form_id>/', views.upload_form_file, name='upload_form_file'),    
-    path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
-#
     path('ipr/<int:pk>/edit/', views.ipr_edit, name='ipr_edit'),
     path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
     path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
-
+    
+    # Загрузка и интерпретация
+    path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
+    path('ipr/<int:ipr_pk>/upload/<int:form_id>/<int:year>/', views.upload_form_file, name='upload_form_file'),
+    path('ipr/<int:ipr_pk>/interpret/<int:form_id>/', views.interpret_form, name='interpret_form'),
+    path('ipr/<int:ipr_pk>/upload/<int:upload_id>/delete/', views.delete_uploaded_file, name='delete_uploaded_file'),
+    
     # Версии проектов
     path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
     path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
     path('ipr/<int:ipr_pk>/projects/new/', views.project_create, name='project_create'),
     path('ipr/<int:ipr_pk>/projects/<int:pk>/edit/', views.project_edit, name='project_edit'),
     path('ipr/<int:ipr_pk>/projects/<int:pk>/delete/', views.project_delete, name='project_delete'),
-        # Служебные
-    path('shutdown/', views.shutdown_app, name='shutdown_app'),
     
+    # Служебные
+    path('shutdown/', views.shutdown_app, name='shutdown_app'),
 ]

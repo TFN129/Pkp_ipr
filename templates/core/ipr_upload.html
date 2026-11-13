@@ -41,8 +41,9 @@
     <thead>
         <tr>
             <th>Форма</th>
+           <th>Год раскрытия</th> <!-- НОВАЯ КОЛОНКА -->            
             <th>Тип</th>
-            <th>Всего проектов</th>
+            <th>Проектов / Строк</th>
             <th>С ошибками</th>
             <th>Статус загрузки</th>
             <th>Статус интерпретации</th>
@@ -63,6 +64,9 @@
                 </strong>
                 <div style="font-size: 11px; color: #888;">{{ row.form.name|truncatechars:50 }}</div>
             </td>
+            <!-- НОВАЯ ЯЧЕЙКА: Год -->
+            <td><strong>{{ row.year }}</strong></td>
+
             <td>
                 {% if row.form.form_type == 'all_projects' %}
                     <span style="color: #27ae60;">С проектами (все)</span>
@@ -74,7 +78,13 @@
             </td>
             
             <!-- Данные о прогрессе -->
-            <td>{{ row.upload.progress_total|default:"—" }}</td>
+            <td>
+                {% if row.upload %}
+                    <strong>{{ row.upload.progress_total }}</strong> / <span style="color: #888;">{{ row.upload.raw_row_count }}</span>
+                {% else %}
+                    —
+                {% endif %}
+            </td>
             <td>
                 {% if row.upload.status == 'error' %}
                     <span style="color: #c0392b; font-weight: bold;">Есть ошибки</span>
@@ -84,18 +94,23 @@
             </td>
             
             <!-- Статус загрузки -->
-            <td>
+            <td style="max-width: 250px;">
                 {% if not row.upload %}
                     <span style="color: #95a5a6;"><i class="bi bi-dash-circle"></i> Не начато</span>
                 {% elif row.upload.status == 'success' %}
                     <span style="color: #27ae60;"><i class="bi bi-check-circle"></i> Загружено</span>
                 {% elif row.upload.status == 'error' %}
-                    <span style="color: #c0392b;"><i class="bi bi-x-circle"></i> Ошибка чтения</span>
+                    <div style="color: #c0392b; font-weight: bold;"><i class="bi bi-x-circle"></i> Ошибка</div>
+                    <!-- ВОТ ЗДЕСЬ ВЫВОДИМ САМ ТЕКСТ ОШИБКИ -->
+                    <div style="font-size: 11px; color: #c0392b; margin-top: 4px; word-wrap: break-word;">
+                        {{ row.upload.error_log }}
+                    </div>
                 {% else %}
                     <span style="color: #f39c12;"><i class="bi bi-hourglass-split"></i> В процессе</span>
                 {% endif %}
             </td>
             
+
             <!-- Статус интерпретации -->
             <td>
                 {% if not row.upload or row.upload.status != 'success' %}
@@ -107,27 +122,35 @@
             
             <!-- Кнопки действий -->
             <td style="white-space: nowrap;">
-                <!-- Скрытая форма для загрузки файла -->
-                <form id="upload-form-{{ row.form.id }}" action="{% url 'upload_form_file' ipr.pk row.form.id %}" method="post" enctype="multipart/form-data" style="display: none;">
+                <!-- 1. Скрытая форма для загрузки -->
+                <form id="upload-form-{{ row.form.id }}-{{ row.year }}" action="{% url 'upload_form_file' ipr.pk row.form.id row.year %}" method="post" enctype="multipart/form-data" style="display: none;">
                     {% csrf_token %}
-                    <input type="file" name="file" id="file-input-{{ row.form.id }}" onchange="document.getElementById('upload-form-{{ row.form.id }}').submit();">
+                    <!-- Используем this.form.submit() - это самый надежный способ -->
+                    <input type="file" name="file" id="file-input-{{ row.form.id }}-{{ row.year }}" onchange="this.form.submit();">
                 </form>
 
+                <!-- 2. Кнопка, вызывающая выбор файла -->
                 <button type="button" class="btn btn-secondary" style="padding: 4px 8px; font-size: 12px;" title="Загрузить файл" 
-                        onclick="document.getElementById('file-input-{{ row.form.id }}').click()">
+                        onclick="document.getElementById('file-input-{{ row.form.id }}-{{ row.year }}').click()">
                     <i class="bi bi-upload"></i> Загрузить
                 </button>
                 
+                <!-- 3. Кнопка Интерпретировать (появляется после загрузки) -->
                 {% if row.is_uploaded %}
-                <button type="button" class="btn" style="padding: 4px 8px; font-size: 12px; background: #27ae60;" title="Интерпретировать" onclick="alert('Интерпретация в разработке')">
+                <a href="{% url 'interpret_form' ipr.pk row.upload.id %}" class="btn" style="padding: 4px 8px; font-size: 12px; background: #27ae60;" title="Интерпретировать">
                     <i class="bi bi-play-circle"></i> Интерпретировать
-                </button>
+                </a>
                 {% endif %}
                 
+                <!-- 4. Кнопка Удалить (появляется после загрузки) -->
                 {% if row.upload %}
-                <button type="button" class="btn btn-danger" style="padding: 4px 8px; font-size: 12px;" title="Очистить" onclick="alert('Очистка в разработке')">
-                    <i class="bi bi-trash"></i>
-                </button>
+                <form action="{% url 'delete_uploaded_file' ipr.pk row.upload.id %}" method="post" style="display:inline; margin:0;">
+                    {% csrf_token %}
+                    <button type="submit" class="btn btn-danger" style="padding: 4px 8px; font-size: 12px;" title="Удалить файл" 
+                            onclick="return confirm('Вы уверены, что хотите удалить файл {{ row.upload.file_name }}?');">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                </form>
                 {% endif %}
             </td>
 

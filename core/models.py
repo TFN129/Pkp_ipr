@@ -81,7 +81,16 @@ class RegForm(models.Model):
         verbose_name="Использовать для загрузки",
         help_text="Снимите галочку, чтобы скрыть форму из списка доступных для загрузки"
     )
-    
+
+ # НОВОЕ ПОЛЕ:
+    year_offsets = models.CharField(
+        max_length=50, 
+        default="0", 
+        verbose_name="Смещение годов для загрузки",
+        help_text="Через запятую. Например: 0 (только текущий), -1,0 (прошлый и текущий), ALL (все годы ИПР)"
+    )
+
+
     class Meta:
         verbose_name = "Регламентная форма"
         verbose_name_plural = "Регламентные формы"
@@ -304,6 +313,13 @@ class UploadedForm(models.Model):
     """Хранит загруженный файл 'как есть' (Staging)."""
     ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='uploaded_forms', verbose_name="Версия ИПР")
     reg_form = models.ForeignKey(RegForm, on_delete=models.PROTECT, verbose_name="Тип формы")
+
+ # НОВОЕ ПОЛЕ:
+    disclosure_year = models.IntegerField(
+        null=True, blank=True, 
+        verbose_name="Год раскрытия формы"
+    )
+
     file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
     raw_data = models.JSONField(null=True, blank=True, verbose_name="Сырые данные (JSON)")
     
@@ -314,12 +330,14 @@ class UploadedForm(models.Model):
 
 # <-- НОВОЕ: Поля для прогресс-бара
     progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
-    progress_total = models.IntegerField(default=0, verbose_name="Всего строк")
+    progress_total = models.IntegerField(default=0, verbose_name="Всего проектов")
     
+    # НОВОЕ ПОЛЕ:
+    raw_row_count = models.IntegerField(default=0, verbose_name="Всего строк в файле")    
     class Meta:
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
-        unique_together = ['ipr_version', 'reg_form'] # Одна форма - один файл в рамках ИПР
+        unique_together = ['ipr_version', 'reg_form', 'disclosure_year']
 
 class InterpretedData(models.Model):
     """Хранит данные, разложенные по проектам."""

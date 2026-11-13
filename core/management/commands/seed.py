@@ -1,16 +1,15 @@
 from django.core.management.base import BaseCommand
 from core.models import TSO, SubjectRF, Status, RegForm, HierarchyNode
 
-
 class Command(BaseCommand):
     help = 'Заполнение справочников начальными данными (MVP)'
 
     def handle(self, *args, **options):
-        # Субъекты РФ
+        # 1. Субъекты РФ
         for code, name in [(77, 'г. Москва'), (50, 'Московская область'), (78, 'г. Санкт-Петербург')]:
             SubjectRF.objects.get_or_create(code=code, defaults={'name': name})
 
-        # ТСО
+        # 2. ТСО
         for short, full, abbr, egru in [
             ('Лютики', 'ООО «Лютики и Ромашки»', 'ЛИР', '1082130015410'),
             ('Цветочки', 'ООО «Лютики-Цветочки»', 'ЛЦВ', '1082130015450'),
@@ -21,7 +20,7 @@ class Command(BaseCommand):
                 defaults={'short_name': short, 'full_name': full, 'egru': egru},
             )
 
-        # Статусы версий ИПР
+        # 3. Статусы версий ИПР
         for et, code, name in [
             ('версия ИПР', '1', 'в работе'),
             ('версия ИПР', '2', 'проверено с ошибками'),
@@ -31,12 +30,14 @@ class Command(BaseCommand):
         ]:
             Status.objects.get_or_create(entity_type=et, code=code, defaults={'name': name})
 
-        # Регламентные формы (MVP: 2, 3, 4, 17)
-        for dt, num, sheet, name, f_type, by_year in [
-            ('form', '2', '', 'Форма 2. План финансирования капитальных вложений', 'all_projects', False),
-            ('form', '3', '', 'Форма 3. План освоения капитальных вложений', 'all_projects', False),
-            ('form', '4', '', 'Форма 4. План ввода основных средств', 'all_projects', False),
-            ('form', '17', '', 'Форма 17. Индексы-дефляторы', 'no_projects', True),
+        # 4. Регламентные формы (с правильными настройками)
+        for dt, num, sheet, name, f_type, by_year, year_offsets in [
+            ('form', '1', '', 'Форма 1. Перечни инвестиционных проектов', 'all_projects', True, 'ALL'),
+            ('form', '2', '', 'Форма 2. План финансирования капитальных вложений', 'all_projects', False, '0'),
+            ('form', '3', '', 'Форма 3. План освоения капитальных вложений', 'all_projects', False, '0'),
+            ('form', '4', '', 'Форма 4. План ввода основных средств', 'all_projects', False, '0'),
+            ('form', '5', '', 'Форма 5. План ввода основных средств (кварталы)', 'all_projects', False, '-1,0'),
+            ('form', '17', '', 'Форма 17. Индексы-дефляторы', 'no_projects', True, '0'),
         ]:
             RegForm.objects.update_or_create(
                 doc_type=dt, form_number=num,
@@ -44,10 +45,12 @@ class Command(BaseCommand):
                     'name': name, 
                     'form_type': f_type,
                     'by_year': by_year,
-                    'is_active': True,  # <--- ВОТ ЭТА СТРОКА
+                    'year_offsets': year_offsets,
+                    'is_active': True, 
                 },
             )
-        # Иерархия ИПР (упрощённый набор узлов, встречающихся в наших формах)
+
+        # 5. Иерархия ИПР
         nodes = [
             ('0', 'ВСЕГО по инвестиционной программе, в том числе:', None, 1, 0),
             ('0.1', 'Технологическое присоединение, всего', '0', 2, 0),
@@ -72,7 +75,7 @@ class Command(BaseCommand):
             ('1.2.2', 'Реконструкция, модернизация ЛЭП', '1.2', 3, 1),
             ('1.2.2.1', 'Реконструкция ЛЭП', '1.2.2', 4, 2),
             ('1.2.2.2', 'Модернизация, техперевооружение ЛЭП', '1.2.2', 4, 2),
-            ('1.2.3', 'Развитие и модернизация учёта ЭЭ', '1.2', 3, 1),
+            ('1.2.3', 'Развитие и модернизация учета ЭЭ', '1.2', 3, 1),
             ('1.2.3.1', 'Установка ПУ 0,22 (0,4) кВ', '1.2.3', 4, 2),
             ('1.2.3.2', 'Установка ПУ 6 (10) кВ', '1.2.3', 4, 2),
             ('1.2.3.3', 'Установка ПУ 35 кВ', '1.2.3', 4, 2),
@@ -99,4 +102,4 @@ class Command(BaseCommand):
                           'project_assign_level': pal, 'order': i},
             )
 
-        self.stdout.write(self.style.SUCCESS('Справочники и иерархия заполнены.'))
+        self.stdout.write(self.style.SUCCESS('Справочники и иерархия заполнены/обновлены.'))

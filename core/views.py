@@ -280,24 +280,47 @@ def ipr_upload_list(request, pk):
     ipr = get_object_or_404(IPRVersion, pk=pk)
     
     # Получаем все активные формы из справочника
-    forms = RegForm.objects.filter(is_active=True).order_by('doc_type', 'form_number')    
-    # Получаем уже загруженные файлы для этой ИПР
-    uploaded_data = {u.reg_form_id: u for u in UploadedForm.objects.filter(ipr_version=ipr)}
+    forms = RegForm.objects.filter(is_active=True).order_by('doc_type', 'form_number')
     
-    # Объединяем справочник форм и данные о загрузке для удобства шаблона
+    # Получаем уже загруженные файлы для этой ИПР (ключ: (form_id, year))
+    uploaded_data = {
+        (u.reg_form_id, u.disclosure_year): u 
+        for u in UploadedForm.objects.filter(ipr_version=ipr)
+    }
+    
     form_rows = []
+    
     for form in forms:
-        upload = uploaded_data.get(form.id)
-        form_rows.append({
-            'form': form,
-            'upload': upload,
-            'is_uploaded': upload is not None and upload.status == 'success'
-        })
+        years = []
         
+        # Логика генерации годов на основе настройки year_offsets
+        if form.year_offsets.upper() == 'ALL':
+            # Если указано ALL (например, для Формы 1), берем от (Год начала - 1) до Года окончания
+            years = list(range(ipr.year_start - 1, ipr.year_end + 1))
+        else:
+            # Иначе парсим смещения (например, "-1,0")
+            try:
+                offsets = [int(x.strip()) for x in form.year_offsets.split(',') if x.strip()]
+                years = [ipr.year_disclosure + offset for offset in offsets]
+            except ValueError:
+                # Если настройки кривые, по умолчанию берем текущий год
+                years = [ipr.year_disclosure]
+        
+        # Создаем строку для каждого года
+        for year in years:
+            upload = uploaded_data.get((form.id, year))
+            form_rows.append({
+                'form': form,
+                'year': year,
+                'upload': upload,
+                'is_uploaded': upload is not None and upload.status == 'success'
+            })
+            
     return render(request, 'core/ipr_upload.html', {
         'ipr': ipr,
         'form_rows': form_rows
-    })#
+    })
+
 # ---------- Версии проектов ----------
 
 PROJECT_SORT_FIELDS = {
@@ -496,46 +519,210 @@ def shutdown_app(request):
     threading.Thread(target=kill_server, daemon=True).start()
     return render(request, 'core/shutdown.html')
 
-def upload_form_file(request, ipr_pk, form_id):
-    """Принимает Excel-файл и сохраняет его 'как есть' в JSON."""
+def upload_form_file(request, ipr_pk, form_id, year):
     if request.method == 'POST' and request.FILES.get('file'):
         ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
         form = get_object_or_404(RegForm, pk=form_id)
         file = request.FILES['file']
         
         try:
-            # Читаем Excel
+            import openpyxl, re
             wb = openpyxl.load_workbook(file, data_only=True)
             sheet = wb.active
-            
-            # Превращаем в список списков (строки и ячейки)
             raw_data = []
             for row in sheet.iter_rows(values_only=True):
-                # Преобразуем None в пустые строки, чтобы JSON не ругался
                 clean_row = [str(cell) if cell is not None else "" for cell in row]
                 raw_data.append(clean_row)
+            
+            # ПРОВЕРКА ШАПКИ
+            def clean_text(text):
+                text = str(text).lower()
+                text = re.sub(r'[«»"\'()]', '', text)
+                text = re.sub(r'\s+', ' ', text)
+                return text.strip()
+
+            expected_tso = clean_text(ipr.tso.full_name)
+            expected_form_name = clean_text(form.name) 
+            found_tso = False
+            found_year = False
+            found_form_name = False
+            
+            for check_row in raw_data[:30]:
+                row_text = " ".join([str(c) for c in check_row if c])
+                clean_row_text = clean_text(row_text)
                 
-            # Сохраняем или обновляем запись
-            upload, created = UploadedForm.objects.update_or_create(
-                ipr_version=ipr,
-                reg_form=form,
+                if "инвестиционная программа" in clean_row_text and expected_tso in clean_row_text:
+                    found_tso = True
+                
+                if "год раскрытия информации" in clean_row_text:
+                    match = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', clean_row_text)
+                    if match and match.group(1) != str(year):
+                        raise ValueError(f"Несовпадение года! В файле: {match.group(1)}, выбран: {year}.")
+                    found_year = True if match else False
+                
+                if "форма" in clean_row_text and expected_form_name.split('.')[0].strip() in clean_row_text:
+                    found_form_name = True
+            
+            if not found_tso: raise ValueError("Название организации не совпадает с карточкой ИПР.")
+            if not found_year: raise ValueError(f"Не найден 'Год раскрытия информации: {year}'.")
+            if not found_form_name: raise ValueError(f"Не найдено название '{form.name}'.")
+            
+            # СЧИТАЕМ ПРОЕКТЫ
+                        # СЧИТАЕМ ПРОЕКТЫ
+            projects_count = 0
+            header_idx = -1
+            code_col = -1
+            name_col = -1
+            
+            for i, row in enumerate(raw_data):
+                row_str = [str(c).lower().strip() for c in row]
+                if any('идентификатор' in c for c in row_str):
+                    header_idx = i
+                    for j, c in enumerate(row_str):
+                        if 'идентификатор' in c: code_col = j
+                        if 'наименование' in c and name_col == -1: name_col = j
+                    break
+                    
+            if header_idx != -1 and code_col != -1:
+                for row in raw_data[header_idx + 1:]:
+                    if not row or len(row) <= code_col: continue
+                    
+                    code = str(row[code_col]).strip()
+                    name = str(row[name_col]).strip() if name_col != -1 else ""
+
+                    # 1. Исключаем пустые, группы (Г) и "нд"
+                    if not code or code.lower() in ['нд', '', 'none', 'г']:
+                        continue
+
+                    # 2. Исключаем строку нумерации столбцов (1, 2, 3...)
+                    if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3':
+                        continue
+
+                    # 3. Доп. защита: если и код, и имя — просто цифры (например, 3 и 4)
+                    if code.isdigit() and name.isdigit():
+                        continue
+
+                    projects_count += 1
+
+            # СОХРАНЯЕМ (только если проверки прошли)
+            UploadedForm.objects.update_or_create(
+                ipr_version=ipr, reg_form=form, disclosure_year=year,
                 defaults={
-                    'file_name': file.name,
-                    'raw_data': raw_data,
-                    'status': 'success',
-                    'error_log': '',
-                    'progress_total': len(raw_data)
+                    'file_name': file.name, 'raw_data': raw_data, 'status': 'success', 'error_log': '',
+                    'progress_total': projects_count, 'raw_row_count': len(raw_data)
                 }
             )
-            messages.success(request, f'Файл {file.name} успешно загружен (строк: {len(raw_data)}).')
+            messages.success(request, f'Файл "{file.name}" загружен. Найдено проектов: {projects_count}.')
             
         except Exception as e:
-            # Если файл битый или не Excel
-            UploadedForm.objects.update_or_create(
-                ipr_version=ipr,
-                reg_form=form,
-                defaults={'status': 'error', 'error_log': str(e)}
-            )
-            messages.error(request, f'Ошибка при чтении файла: {e}')
+            # ЕСЛИ ОШИБКА - НИЧЕГО НЕ СОХРАНЯЕМ В БАЗУ!
+            messages.error(request, f'Ошибка загрузки: {e}')
             
+    return redirect('ipr_upload_list', pk=ipr_pk)
+
+def interpret_form(request, ipr_pk, form_id):
+    """Интерпретирует загруженную форму (пока только для форм с проектами)."""
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    form = get_object_or_404(RegForm, pk=form_id)
+    
+    # Находим загруженный файл. Так как форм может быть несколько по годам, 
+    # мы просто берем любую успешно загруженную для этой формы
+    upload = UploadedForm.objects.filter(ipr_version=ipr, reg_form=form, status='success').first()
+    
+    if not upload:
+        messages.error(request, 'Нет загруженных файлов для этой формы.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    try:
+        raw_data = upload.raw_data
+        header_row_index = -1
+        col_indices = {'code': -1, 'name': -1, 'stage': -1, 'year_start': -1, 'year_end': -1, 'hier': -1}
+        
+        # 1. Ищем строку с заголовками
+        for i, row in enumerate(raw_data):
+            row_str = [str(cell).lower().strip() for cell in row]
+            if any('идентификатор' in cell for cell in row_str):
+                header_row_index = i
+                # Определяем номера колонок
+                for j, cell in enumerate(row_str):
+                    if 'идентификатор' in cell: col_indices['code'] = j
+                    elif 'наименование' in cell and col_indices['name'] == -1: col_indices['name'] = j
+                    elif 'стадия' in cell: col_indices['stage'] = j
+                    elif 'год начала' in cell: col_indices['year_start'] = j
+                    elif 'год окончания' in cell: col_indices['year_end'] = j
+                    elif 'номер группы' in cell: col_indices['hier'] = j
+                break
+        
+        if header_row_index == -1:
+            raise ValueError("Не удалось найти строку с заголовками (идентификатор проекта).")
+
+        projects_created = 0
+        
+        # 2. Проходим по строкам после заголовков
+        for row in raw_data[header_row_index + 1:]:
+            if not row or len(row) <= max(col_indices.values()):
+                continue
+            
+            code = str(row[col_indices['code']]).strip()
+            name = str(row[col_indices['name']]).strip()
+            
+            # Пропускаем пустые строки, итоговые строки и групповые строки (Г)
+            if not code or code.lower() in ['нд', '', 'none', 'г']:
+                continue
+
+            # Парсим годы
+            def parse_int(val):
+                try: return int(float(val))
+                except (ValueError, TypeError): return None
+            
+            year_start = parse_int(row[col_indices['year_start']]) if col_indices['year_start'] != -1 else None
+            year_end = parse_int(row[col_indices['year_end']]) if col_indices['year_end'] != -1 else None
+            stage = str(row[col_indices['stage']]).strip() if col_indices['stage'] != -1 else ''
+            hier_code = str(row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
+
+            # 3. Создаем или обновляем мастер-проект
+            project, _ = Project.objects.get_or_create(
+                tso=ipr.tso,
+                subject_rf=ipr.subject_rf,
+                project_code=code
+            )
+
+            # 4. Создаем или обновляем версию проекта
+            pv, created = ProjectVersion.objects.get_or_create(
+                project=project,
+                ipr_version=ipr,
+                defaults={
+                    'name': name,
+                    'stage': stage,
+                    'year_start': year_start,
+                    'year_end': year_end,
+                    'hierarchy_code': hier_code
+                }
+            )
+            if not created:
+                pv.name = name
+                pv.stage = stage
+                pv.year_start = year_start
+                pv.year_end = year_end
+                pv.hierarchy_code = hier_code
+                pv.save()
+            
+            projects_created += 1
+
+        messages.success(request, f'Интерпретация завершена. Обработано проектов: {projects_created}.')
+        
+    except Exception as e:
+        upload.error_log = str(e)
+        upload.save()
+        messages.error(request, f'Ошибка интерпретации: {e}')
+
+    return redirect('ipr_upload_list', pk=ipr.pk)
+
+def delete_uploaded_file(request, ipr_pk, upload_id):
+    """Удаляет загруженный файл из базы данных."""
+    if request.method == 'POST':
+        upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version_id=ipr_pk)
+        file_name = upload.file_name
+        upload.delete()
+        messages.success(request, f'Файл "{file_name}" успешно удален. Вы можете загрузить новый.')
     return redirect('ipr_upload_list', pk=ipr_pk)
