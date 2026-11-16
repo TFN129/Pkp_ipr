@@ -620,17 +620,13 @@ def upload_form_file(request, ipr_pk, form_id, year):
             
     return redirect('ipr_upload_list', pk=ipr_pk)
 
-def interpret_form(request, ipr_pk, form_id):
-    """Интерпретирует загруженную форму (пока только для форм с проектами)."""
+def interpret_form(request, ipr_pk, upload_id):
+    """Интерпретирует конкретный загруженный файл."""
     ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    form = get_object_or_404(RegForm, pk=form_id)
+    upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version=ipr)
     
-    # Находим загруженный файл. Так как форм может быть несколько по годам, 
-    # мы просто берем любую успешно загруженную для этой формы
-    upload = UploadedForm.objects.filter(ipr_version=ipr, reg_form=form, status='success').first()
-    
-    if not upload:
-        messages.error(request, 'Нет загруженных файлов для этой формы.')
+    if upload.status != 'success' or not upload.raw_data:
+        messages.error(request, 'Файл не загружен или содержит ошибки чтения.')
         return redirect('ipr_upload_list', pk=ipr.pk)
 
     try:
@@ -643,7 +639,6 @@ def interpret_form(request, ipr_pk, form_id):
             row_str = [str(cell).lower().strip() for cell in row]
             if any('идентификатор' in cell for cell in row_str):
                 header_row_index = i
-                # Определяем номера колонок
                 for j, cell in enumerate(row_str):
                     if 'идентификатор' in cell: col_indices['code'] = j
                     elif 'наименование' in cell and col_indices['name'] == -1: col_indices['name'] = j
@@ -668,6 +663,10 @@ def interpret_form(request, ipr_pk, form_id):
             
             # Пропускаем пустые строки, итоговые строки и групповые строки (Г)
             if not code or code.lower() in ['нд', '', 'none', 'г']:
+                continue
+            
+            # Исключаем строку нумерации столбцов (1, 2, 3...)
+            if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2':
                 continue
 
             # Парсим годы
@@ -709,7 +708,7 @@ def interpret_form(request, ipr_pk, form_id):
             
             projects_created += 1
 
-        messages.success(request, f'Интерпретация завершена. Обработано проектов: {projects_created}.')
+        messages.success(request, f'Интерпретация завершена. Создано проектов: {projects_created}.')
         
     except Exception as e:
         upload.error_log = str(e)

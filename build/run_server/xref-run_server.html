@@ -3870,6 +3870,8 @@ imported by:
  &#8226;   <a href="#core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more">core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more</a>
  &#8226;   <a href="#core.migrations.0006_uploadedform_progress_current_and_more">core.migrations.0006_uploadedform_progress_current_and_more</a>
  &#8226;   <a href="#core.migrations.0007_remove_regform_by_project_and_more">core.migrations.0007_remove_regform_by_project_and_more</a>
+ &#8226;   <a href="#core.migrations.0008_alter_uploadedform_unique_together_and_more">core.migrations.0008_alter_uploadedform_unique_together_and_more</a>
+ &#8226;   <a href="#core.migrations.0009_uploadedform_raw_row_count_and_more">core.migrations.0009_uploadedform_raw_row_count_and_more</a>
  &#8226;   <a href="#django">django</a>
 
   </div>
@@ -4015,6 +4017,44 @@ imported by:
 </div>
 
 <div class="node">
+  <a name="core.migrations.0008_alter_uploadedform_unique_together_and_more"></a>
+  <a target="code" href="///C:/projects/pkp_ipr/core/migrations/0008_alter_uploadedform_unique_together_and_more.py" type="text/plain"><tt>core.migrations.0008_alter_uploadedform_unique_together_and_more</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#core.migrations">core.migrations</a>
+ &#8226;   <a href="#django.db">django.db</a>
+ &#8226;   <a href="#django.db.migrations">django.db.migrations</a>
+ &#8226;   <a href="#django.db.models">django.db.models</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#django">django</a>
+
+  </div>
+
+</div>
+
+<div class="node">
+  <a name="core.migrations.0009_uploadedform_raw_row_count_and_more"></a>
+  <a target="code" href="///C:/projects/pkp_ipr/core/migrations/0009_uploadedform_raw_row_count_and_more.py" type="text/plain"><tt>core.migrations.0009_uploadedform_raw_row_count_and_more</tt></a>
+<span class="moduletype">SourceModule</span>  <div class="import">
+imports:
+    <a href="#core.migrations">core.migrations</a>
+ &#8226;   <a href="#django.db">django.db</a>
+ &#8226;   <a href="#django.db.migrations">django.db.migrations</a>
+ &#8226;   <a href="#django.db.models">django.db.models</a>
+
+  </div>
+  <div class="import">
+imported by:
+    <a href="#django">django</a>
+
+  </div>
+
+</div>
+
+<div class="node">
   <a name="core.models"></a>
   <a target="code" href="///C:/projects/pkp_ipr/core/models.py" type="text/plain"><tt>core.models</tt></a>
 <span class="moduletype">SourceModule</span>  <div class="import">
@@ -4092,6 +4132,7 @@ imports:
  &#8226;   <a href="#openpyxl">openpyxl</a>
  &#8226;   <a href="#openpyxl.styles">openpyxl.styles</a>
  &#8226;   <a href="#os">os</a>
+ &#8226;   <a href="#re">re</a>
  &#8226;   <a href="#threading">threading</a>
  &#8226;   <a href="#time">time</a>
 
@@ -4584,6 +4625,8 @@ imports:
  &#8226;   <a href="#core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more">core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more</a>
  &#8226;   <a href="#core.migrations.0006_uploadedform_progress_current_and_more">core.migrations.0006_uploadedform_progress_current_and_more</a>
  &#8226;   <a href="#core.migrations.0007_remove_regform_by_project_and_more">core.migrations.0007_remove_regform_by_project_and_more</a>
+ &#8226;   <a href="#core.migrations.0008_alter_uploadedform_unique_together_and_more">core.migrations.0008_alter_uploadedform_unique_together_and_more</a>
+ &#8226;   <a href="#core.migrations.0009_uploadedform_raw_row_count_and_more">core.migrations.0009_uploadedform_raw_row_count_and_more</a>
  &#8226;   <a href="#core.models">core.models</a>
  &#8226;   <a href="#core.tests">core.tests</a>
  &#8226;   <a href="#core.urls">core.urls</a>
@@ -20031,6 +20074,8 @@ imported by:
  &#8226;   <a href="#core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more">core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more</a>
  &#8226;   <a href="#core.migrations.0006_uploadedform_progress_current_and_more">core.migrations.0006_uploadedform_progress_current_and_more</a>
  &#8226;   <a href="#core.migrations.0007_remove_regform_by_project_and_more">core.migrations.0007_remove_regform_by_project_and_more</a>
+ &#8226;   <a href="#core.migrations.0008_alter_uploadedform_unique_together_and_more">core.migrations.0008_alter_uploadedform_unique_together_and_more</a>
+ &#8226;   <a href="#core.migrations.0009_uploadedform_raw_row_count_and_more">core.migrations.0009_uploadedform_raw_row_count_and_more</a>
  &#8226;   <a href="#core.models">core.models</a>
  &#8226;   <a href="#core.views">core.views</a>
  &#8226;   <a href="#django">django</a>
@@ -21712,6 +21757,8 @@ imported by:
  &#8226;   <a href="#core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more">core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more</a>
  &#8226;   <a href="#core.migrations.0006_uploadedform_progress_current_and_more">core.migrations.0006_uploadedform_progress_current_and_more</a>
  &#8226;   <a href="#core.migrations.0007_remove_regform_by_project_and_more">core.migrations.0007_remove_regform_by_project_and_more</a>
+ &#8226;   <a href="#core.migrations.0008_alter_uploadedform_unique_together_and_more">core.migrations.0008_alter_uploadedform_unique_together_and_more</a>
+ &#8226;   <a href="#core.migrations.0009_uploadedform_raw_row_count_and_more">core.migrations.0009_uploadedform_raw_row_count_and_more</a>
  &#8226;   <a href="#django">django</a>
  &#8226;   <a href="#django.contrib.admin.migrations.0001_initial">django.contrib.admin.migrations.0001_initial</a>
  &#8226;   <a href="#django.contrib.admin.migrations.0002_logentry_remove_auto_add">django.contrib.admin.migrations.0002_logentry_remove_auto_add</a>
@@ -22312,6 +22359,8 @@ imported by:
  &#8226;   <a href="#core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more">core.migrations.0005_alter_project_unique_together_project_subject_rf_and_more</a>
  &#8226;   <a href="#core.migrations.0006_uploadedform_progress_current_and_more">core.migrations.0006_uploadedform_progress_current_and_more</a>
  &#8226;   <a href="#core.migrations.0007_remove_regform_by_project_and_more">core.migrations.0007_remove_regform_by_project_and_more</a>
+ &#8226;   <a href="#core.migrations.0008_alter_uploadedform_unique_together_and_more">core.migrations.0008_alter_uploadedform_unique_together_and_more</a>
+ &#8226;   <a href="#core.migrations.0009_uploadedform_raw_row_count_and_more">core.migrations.0009_uploadedform_raw_row_count_and_more</a>
  &#8226;   <a href="#core.models">core.models</a>
  &#8226;   <a href="#core.views">core.views</a>
  &#8226;   <a href="#django">django</a>
@@ -41216,6 +41265,7 @@ imported by:
  &#8226;   <a href="#ast">ast</a>
  &#8226;   <a href="#base64">base64</a>
  &#8226;   <a href="#configparser">configparser</a>
+ &#8226;   <a href="#core.views">core.views</a>
  &#8226;   <a href="#csv">csv</a>
  &#8226;   <a href="#ctypes._aix">ctypes._aix</a>
  &#8226;   <a href="#ctypes.macholib.dylib">ctypes.macholib.dylib</a>
