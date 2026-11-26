@@ -33,11 +33,16 @@ class SubjectRF(models.Model):
     def __str__(self):
         return f"{self.code:02d} — {self.name}"
 
-
 class Status(models.Model):
     entity_type = models.CharField(max_length=30, verbose_name="Тип объекта")
     code = models.CharField(max_length=2, verbose_name="Код")
     name = models.CharField(max_length=50, verbose_name="Наименование")
+    # НОВОЕ ПОЛЕ:
+    regenerate_forms = models.BooleanField(
+        default=True, 
+        verbose_name="Перегенерация перечня форм",
+        help_text="Если стоит галочка, при открытии вкладки перечень форм будет пересобираться по актуальным настройкам справочника."
+    )
 
     class Meta:
         verbose_name = "Статус"
@@ -58,38 +63,59 @@ class RegForm(models.Model):
         ('no_projects', 'Без проектов (модель данных ИПР)'),
     ]
     
+    # ИЗМЕНЕНО: убрали choices, чтобы можно было комбинировать значения (например, ALL,-1)
+        # ИЗМЕНЕНО: убрали choices, чтобы можно было комбинировать значения (например, ALL,-1)
+    by_year_inside = models.CharField(
+        max_length=50, blank=True, 
+        verbose_name="Раскрывается по годам внутри формы",
+        help_text="Примеры: ALL, NO, 0,1, YEAR_FORM, ALL,-1"
+    )
+    
+    # ИЗМЕНЕНО: убрали choices
+    form_year = models.CharField(
+        max_length=50, blank=True, 
+        verbose_name='Форма "на год"',
+        help_text="Примеры: ALL, NO, 0,1, ALL,-1"
+    )
+    
     doc_type = models.CharField(max_length=10, choices=DOC_TYPES, verbose_name="Тип")
     form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES, default='all_projects', verbose_name="Классификация")
     
-    # ВОТ ЭТОГО ПОЛЯ, СКОРЕЕ ВСЕГО, НЕ ХВАТАЕТ:
-    hierarchy_node = models.ForeignKey(
-        "HierarchyNode", on_delete=models.SET_NULL, 
-        null=True, blank=True, 
-        verbose_name="Узел иерархии (для ветки)",
+    # ИЗМЕНЕНО: теперь ManyToMany для выбора нескольких узлов
+    hierarchy_nodes = models.ManyToManyField(
+        "HierarchyNode", 
+        blank=True, 
+        verbose_name="Узлы иерархии (для ветки)",
         help_text="Заполняется только если выбрана классификация 'ограничена веткой'"
     )
     
-    form_number = models.CharField(max_length=2, blank=True, verbose_name="Номер формы")
+    # ИЗМЕНЕНО: max_length=10 для поддержки форм 11.1, 11.2 и т.д.
+    form_number = models.CharField(max_length=10, blank=True, verbose_name="Номер формы")
     sheet_name = models.CharField(max_length=50, blank=True, verbose_name="Название листа (для паспорта)")
     name = models.CharField(max_length=250, verbose_name="Название")
     
-    by_year = models.BooleanField(default=False, verbose_name="Раскрывается по годам")
+    # ИЗМЕНЕНО: переименовано и добавлены новые варианты
+    by_year_inside = models.CharField(
+        max_length=50, blank=True, 
+        verbose_name="Раскрывается по годам внутри формы",
+        help_text="Примеры: ALL, NO, 0,1, YEAR_FORM, ALL,-1"
+    )
     
-    # И это поле тоже должно быть здесь:
-    is_active = models.BooleanField(
-        default=True, 
-        verbose_name="Использовать для загрузки",
-        help_text="Снимите галочку, чтобы скрыть форму из списка доступных для загрузки"
+    # ИЗМЕНЕНО: переименовано
+    form_year = models.CharField(
+        max_length=50, blank=True, 
+        verbose_name='Форма "на год"',
+        help_text="Примеры: ALL, NO, 0,1, ALL,-1"
     )
 
- # НОВОЕ ПОЛЕ:
-    year_offsets = models.CharField(
-        max_length=50, 
-        default="0", 
-        verbose_name="Смещение годов для загрузки",
-        help_text="Через запятую. Например: 0 (только текущий), -1,0 (прошлый и текущий), ALL (все годы ИПР)"
-    )
+    is_active = models.BooleanField(default=True, verbose_name="Активная")
 
+    # НОВОЕ ПОЛЕ:
+    is_main = models.BooleanField(
+            default=False, 
+            verbose_name="Основная форма",
+            help_text="Только одна форма может быть основной (сейчас это Форма 2). Без неё интерпретация невозможна."
+        )
 
     class Meta:
         verbose_name = "Регламентная форма"
@@ -98,6 +124,9 @@ class RegForm(models.Model):
 
     def __str__(self):
         if self.doc_type == 'form':
+            # Если в названии уже есть "Форма", не дублируем
+            if self.name.lower().startswith('форма'):
+                return self.name
             return f"Форма {self.form_number}: {self.name[:60]}"
         return f"Паспорт, лист «{self.sheet_name}»"
 
@@ -314,11 +343,8 @@ class UploadedForm(models.Model):
     ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='uploaded_forms', verbose_name="Версия ИПР")
     reg_form = models.ForeignKey(RegForm, on_delete=models.PROTECT, verbose_name="Тип формы")
 
- # НОВОЕ ПОЛЕ:
-    disclosure_year = models.IntegerField(
-        null=True, blank=True, 
-        verbose_name="Год раскрытия формы"
-    )
+    # ИЗМЕНЕНО: переименовано из disclosure_year
+    form_year = models.IntegerField(null=True, blank=True, verbose_name="Год формы")
 
     file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
     raw_data = models.JSONField(null=True, blank=True, verbose_name="Сырые данные (JSON)")
@@ -327,6 +353,22 @@ class UploadedForm(models.Model):
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус загрузки")
     error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
     uploaded_at = models.DateTimeField(auto_now_add=True)
+
+    progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
+    progress_total = models.IntegerField(default=0, verbose_name="Всего проектов")
+    raw_row_count = models.IntegerField(default=0, verbose_name="Всего строк в файле")
+
+    # НОВОЕ ПОЛЕ: флаг исключения из настроек
+    is_excluded = models.BooleanField(
+        default=False, 
+        verbose_name="Исключена из настроек",
+        help_text="Ставится автоматически, если форма загружена, но в справочнике стала неактивной"
+    )
+
+    class Meta:
+        verbose_name = "Загруженная форма"
+        verbose_name_plural = "Загруженные формы"
+        unique_together = ['ipr_version', 'reg_form', 'form_year'] # Должен быть form_year, а не disclosure_year
 
 # <-- НОВОЕ: Поля для прогресс-бара
     progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
@@ -337,7 +379,7 @@ class UploadedForm(models.Model):
     class Meta:
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
-        unique_together = ['ipr_version', 'reg_form', 'disclosure_year']
+        unique_together = ['ipr_version', 'reg_form', 'form_year']
 
 class InterpretedData(models.Model):
     """Хранит данные, разложенные по проектам."""

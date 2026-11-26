@@ -5,6 +5,8 @@ from .models import (
     UploadedForm, InterpretedData, UnifiedProjectData, # <-- Добавили новые модели для импорта
 )
 
+from django.db.models import FloatField, F, Value, Case, When
+from django.db.models.functions import Cast
 
 @admin.register(TSO)
 class TSOAdmin(admin.ModelAdmin):
@@ -23,29 +25,35 @@ class StatusAdmin(admin.ModelAdmin):
     list_display = ('entity_type', 'code', 'name')
     list_filter = ('entity_type',)
 
-
 @admin.register(RegForm)
 class RegFormAdmin(admin.ModelAdmin):
     list_display = (
-        'doc_type', 'form_number', 'sheet_name', 'name',
-        'form_type', 'hierarchy_node', 'by_year', 'is_active', 'year_offsets',
+        'doc_type', 'form_number_sorted', 'name', 
+        'form_type', 'form_year', 'by_year_inside', 
+        'is_active', 'is_main'
     )
-    list_filter = ('doc_type', 'form_type', 'by_year', 'is_active')
-    search_fields = ('name', 'form_number', 'sheet_name')
-    
-    fieldsets = (
-        ('Основная информация', {
-            'fields': ('doc_type', 'form_number', 'sheet_name', 'name')
-        }),
-        ('Настройки раскрытия данных', {
-            'fields': ('form_type', 'hierarchy_node', 'by_year', 'year_offsets'),
-            'description': 'Укажите тип формы, ветку иерархии и годы для загрузки (через запятую или ALL).'
-        }),
-        ('Статус', {
-            'fields': ('is_active',)
-        }),
-    )
+    list_filter = ('doc_type', 'form_type', 'is_active', 'is_main', 'form_year')
+    search_fields = ('name', 'form_number')
+    # Позволяет удобно выбирать несколько узлов через стрелочки (ManyToMany)
+    filter_horizontal = ('hierarchy_nodes',)
 
+    # ВОТ ЭТОТ МЕТОД ДЛЯ ЧИСЛОВОЙ СОРТИРОВКИ:
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.annotate(
+            form_num_val=Case(
+                # Если номер формы пустой (паспорта), ставим NULL
+                When(form_number='', then=Value(None)),
+                # Иначе превращаем текст в число
+                default=Cast('form_number', output_field=FloatField())
+            )
+        ).order_by(F('form_num_val').asc(nulls_last=True)) # Ставим пустые (паспорта) в конец
+
+    def form_number_sorted(self, obj):
+        return obj.form_number
+        
+    form_number_sorted.admin_order_field = 'form_num_val'
+    form_number_sorted.short_description = "Номер формы"
 
 @admin.register(HierarchyNode)
 class HierarchyNodeAdmin(admin.ModelAdmin):
@@ -90,17 +98,25 @@ class ProjectVersionAdmin(admin.ModelAdmin):
 
 
 # --- Админки для таблиц импорта (Этап 2) ---
+from django.db.models.functions import Cast
+from django.db.models import FloatField
 
 @admin.register(UploadedForm)
 class UploadedFormAdmin(admin.ModelAdmin):
-    list_display = ('ipr_version', 'reg_form', 'disclosure_year', 'file_name', 'status', 'uploaded_at')
-    list_filter = ('status', 'ipr_version', 'reg_form')
-
+    list_display = ('ipr_version', 'reg_form', 'form_year', 'status', 'is_excluded')
+    list_filter = ('status', 'is_excluded', 'reg_form')
+    
+    # ВОТ ИСПРАВЛЕННЫЙ МЕТОД ДЛЯ СОРТИРОВКИ:
+    def get_queryset(self, request):
+        qs = super().get_queryset(request)
+        return qs.annotate(
+            # Используем reg_form__form_number, так как это поле в связанной таблице
+            form_num_val=Cast('reg_form__form_number', output_field=FloatField())
+        ).order_by('form_num_val', 'form_year')
 
 @admin.register(InterpretedData)
 class InterpretedDataAdmin(admin.ModelAdmin):
     list_display = ('uploaded_form', 'project', 'is_valid')
-
 
 @admin.register(UnifiedProjectData)
 class UnifiedProjectDataAdmin(admin.ModelAdmin):

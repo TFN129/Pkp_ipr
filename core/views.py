@@ -13,6 +13,9 @@ from django.db.models import Q, Max
 from django.http import HttpResponse
 from datetime import datetime
 
+from django.db.models.functions import Cast
+from django.db.models import FloatField
+
 from openpyxl import Workbook
 from openpyxl.styles import Font, PatternFill, Alignment
 
@@ -274,52 +277,138 @@ def ipr_copy(request, pk):
         return redirect('ipr_edit', pk=copy.pk)
     return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
 
-# новое
+from datetime import datetime
+
+def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
+    """Вспомогательная функция: превращает строку 'ALL,-1' в список конкретных годов."""
+    if not form_year_str or form_year_str.upper() == 'NO':
+        return [None]
+    
+    years = set()
+    parts = [p.strip() for p in form_year_str.split(',')]
+    
+    for p in parts:
+        if p.upper() == 'ALL':
+            years.update(range(year_start, year_end + 1))
+        elif p.upper() == 'NO':
+            return [None]
+        else:
+            try:
+                offset = int(p)
+                years.add(year_disclosure + offset)
+            except ValueError:
+                pass
+                
+    return sorted(list(years))
+
+
+def generate_forms_for_ipr(ipr_version):
+    """Генерирует строки UploadedForm для конкретной версии ИПР согласно настройкам."""
+    # 1. Проверяем статус: нужно ли перегенерировать?
+    if ipr_version.status and not ipr_version.status.regenerate_forms:
+        return  # Статус запрещает перегенерацию
+
+    active_forms = RegForm.objects.filter(is_active=True)
+    
+    for reg_form in active_forms:
+        # Вычисляем годы для формы
+        form_years = parse_form_years(
+            reg_form.form_year, 
+            ipr_version.year_start, 
+            ipr_version.year_end, 
+            ipr_version.year_disclosure
+        )
+        
+        for f_year in form_years:
+            # Создаем запись, если её нет
+            UploadedForm.objects.get_or_create(
+                ipr_version=ipr_version,
+                reg_form=reg_form,
+                form_year=f_year,
+                defaults={'status': 'pending'}
+            )
+
+    # 2. Обработка форм, которые исключили из настроек
+    # Находим все загруженные формы для этой ИПР, которых нет в списке активных
+    excluded_forms = UploadedForm.objects.filter(ipr_version=ipr_version).exclude(reg_form__in=active_forms)
+    excluded_forms.update(is_excluded=True)
+    
+    # Если форму вернули в настройки (сделали активной), снимаем флаг
+    UploadedForm.objects.filter(ipr_version=ipr_version, reg_form__in=active_forms).update(is_excluded=False)
+
+def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
+    """Вспомогательная функция: превращает строку 'ALL,-1' в список конкретных годов."""
+    if not form_year_str or form_year_str.upper() == 'NO':
+        return [None]
+    
+    years = set()
+    parts = [p.strip() for p in form_year_str.split(',')]
+    
+    for p in parts:
+        if p.upper() == 'ALL':
+            years.update(range(year_start, year_end + 1))
+        elif p.upper() == 'NO':
+            return [None]
+        else:
+            try:
+                offset = int(p)
+                years.add(year_disclosure + offset)
+            except ValueError:
+                pass
+                
+    return sorted(list(years))
+
+
+def generate_forms_for_ipr(ipr_version):
+    """Генерирует строки UploadedForm для конкретной версии ИПР согласно настройкам."""
+    # Проверяем статус: нужно ли перегенерировать?
+    if ipr_version.status and not ipr_version.status.regenerate_forms:
+        return  
+
+    active_forms = RegForm.objects.filter(is_active=True)
+    
+    for reg_form in active_forms:
+        form_years = parse_form_years(
+            reg_form.form_year, 
+            ipr_version.year_start, 
+            ipr_version.year_end, 
+            ipr_version.year_disclosure
+        )
+        
+        for f_year in form_years:
+            UploadedForm.objects.get_or_create(
+                ipr_version=ipr_version,
+                reg_form=reg_form,
+                form_year=f_year,
+                defaults={'status': 'pending'}
+            )
+
+    # Обработка форм, которые исключили из настроек
+    excluded_forms = UploadedForm.objects.filter(ipr_version=ipr_version).exclude(reg_form__in=active_forms)
+    excluded_forms.update(is_excluded=True)
+    
+    UploadedForm.objects.filter(ipr_version=ipr_version, reg_form__in=active_forms).update(is_excluded=False)
+
+
 def ipr_upload_list(request, pk):
-    """Экран загрузки и интерпретации форм для конкретной версии ИПР."""
+    """Вкладка загрузки форм."""
     ipr = get_object_or_404(IPRVersion, pk=pk)
     
-    # Получаем все активные формы из справочника
-    forms = RegForm.objects.filter(is_active=True).order_by('doc_type', 'form_number')
+    # 1. Запускаем генерацию
+    generate_forms_for_ipr(ipr)
     
-    # Получаем уже загруженные файлы для этой ИПР (ключ: (form_id, year))
-    uploaded_data = {
-        (u.reg_form_id, u.disclosure_year): u 
-        for u in UploadedForm.objects.filter(ipr_version=ipr)
-    }
-    
-    form_rows = []
-    
-    for form in forms:
-        years = []
-        
-        # Логика генерации годов на основе настройки year_offsets
-        if form.year_offsets.upper() == 'ALL':
-            # Если указано ALL (например, для Формы 1), берем от (Год начала - 1) до Года окончания
-            years = list(range(ipr.year_start - 1, ipr.year_end + 1))
-        else:
-            # Иначе парсим смещения (например, "-1,0")
-            try:
-                offsets = [int(x.strip()) for x in form.year_offsets.split(',') if x.strip()]
-                years = [ipr.year_disclosure + offset for offset in offsets]
-            except ValueError:
-                # Если настройки кривые, по умолчанию берем текущий год
-                years = [ipr.year_disclosure]
-        
-        # Создаем строку для каждого года
-        for year in years:
-            upload = uploaded_data.get((form.id, year))
-            form_rows.append({
-                'form': form,
-                'year': year,
-                'upload': upload,
-                'is_uploaded': upload is not None and upload.status == 'success'
-            })
-            
-    return render(request, 'core/ipr_upload.html', {
+    # 2. Получаем сформированный перечень
+    # ВОТ ЗДЕСЬ МАГИЯ СОРТИРОВКИ:
+    forms = UploadedForm.objects.filter(ipr_version=ipr)\
+        .select_related('reg_form')\
+        .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))\
+        .order_by('form_num_val', 'form_year')    
+
+    ctx = {
         'ipr': ipr,
-        'form_rows': form_rows
-    })
+        'forms': forms,
+    }
+    return render(request, 'core/ipr_upload.html', ctx)
 
 # ---------- Версии проектов ----------
 
