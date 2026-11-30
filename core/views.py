@@ -389,27 +389,96 @@ def generate_forms_for_ipr(ipr_version):
     
     UploadedForm.objects.filter(ipr_version=ipr_version, reg_form__in=active_forms).update(is_excluded=False)
 
-
 def ipr_upload_list(request, pk):
-    """Вкладка загрузки форм."""
     ipr = get_object_or_404(IPRVersion, pk=pk)
-    
-    # 1. Запускаем генерацию
     generate_forms_for_ipr(ipr)
     
-    # 2. Получаем сформированный перечень
-    # ВОТ ЗДЕСЬ МАГИЯ СОРТИРОВКИ:
-    forms = UploadedForm.objects.filter(ipr_version=ipr)\
+    # Базовый запрос с числовой сортировкой
+    from django.db.models.functions import Cast
+    from django.db.models import FloatField, Q
+    
+    qs = UploadedForm.objects.filter(ipr_version=ipr)\
         .select_related('reg_form')\
         .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))\
-        .order_by('form_num_val', 'form_year')    
+        .order_by('form_num_val', 'form_year')
+
+    # Фильтрация
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(reg_form__name__icontains=q)
+    
+    status_filter = request.GET.get('status', '')
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+        
+    type_filter = request.GET.get('form_type', '')
+    if type_filter:
+        qs = qs.filter(reg_form__form_type=type_filter)
 
     ctx = {
         'ipr': ipr,
-        'forms': forms,
+        'forms': qs,
+        'filter_q': q,
+        'filter_status': status_filter,
+        'filter_type': type_filter,
+        'form_types': RegForm.FORM_TYPE_CHOICES, # Для выпадающего списка
     }
     return render(request, 'core/ipr_upload.html', ctx)
 
+def ipr_upload_export(request, pk):
+    """Экспорт перечня форм в Excel с учетом фильтров."""
+    ipr = get_object_or_404(IPRVersion, pk=pk)
+    
+    from django.db.models.functions import Cast
+    from django.db.models import FloatField
+    
+    qs = UploadedForm.objects.filter(ipr_version=ipr)\
+        .select_related('reg_form')\
+        .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))\
+        .order_by('form_num_val', 'form_year')
+
+    # Применяем те же фильтры, что и в ipr_upload_list
+    q = request.GET.get('q', '').strip()
+    if q:
+        qs = qs.filter(reg_form__name__icontains=q)
+    status_filter = request.GET.get('status', '')
+    if status_filter:
+        qs = qs.filter(status=status_filter)
+    type_filter = request.GET.get('form_type', '')
+    if type_filter:
+        qs = qs.filter(reg_form__form_type=type_filter)
+
+    wb = Workbook()
+    ws = wb.active
+    ws.title = 'Формы ИПР'
+
+    headers = ['Форма', 'Год формы', 'Тип', 'Проектов', 'Строк', 'Статус загрузки', 'Исключена']
+    for col_idx, h in enumerate(headers, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=h)
+        cell.font = Font(bold=True)
+        cell.fill = PatternFill('solid', fgColor='D9E1F2')
+        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
+
+    for row_idx, obj in enumerate(qs, start=2):
+        ws.cell(row=row_idx, column=1, value=obj.reg_form.name)
+        ws.cell(row=row_idx, column=2, value=obj.form_year or '-')
+        ws.cell(row=row_idx, column=3, value=obj.reg_form.get_form_type_display())
+        ws.cell(row=row_idx, column=4, value=obj.progress_total or 0)
+        ws.cell(row=row_idx, column=5, value=obj.raw_row_count or 0)
+        
+        status_map = {'pending': 'Ожидает', 'success': 'Успешно', 'error': 'Ошибка'}
+        ws.cell(row=row_idx, column=6, value=status_map.get(obj.status, obj.status))
+        ws.cell(row=row_idx, column=7, value='Да' if obj.is_excluded else 'Нет')
+
+    for col_idx in range(1, 8):
+        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 25
+    ws.freeze_panes = 'A2'
+
+    filename = f"upload_forms_{ipr.code}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    wb.save(response)
+    return response
 # ---------- Версии проектов ----------
 
 PROJECT_SORT_FIELDS = {

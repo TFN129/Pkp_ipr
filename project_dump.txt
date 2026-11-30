@@ -1,5 +1,153 @@
-﻿
+﻿ PROJECT DUMP: ПКП ИПР ТСО (Актуально на 30.11.2026)
+1. Общая структура проекта
+Проект представляет собой локальное веб-приложение на Django (SQLite).
 
+text
+C:\projects\pkp_ipr\
+├── core\                          # Основное приложение
+│   ├── migrations\                # Миграции БД (последняя: 0011_alter_regform...)
+│   ├── management\commands\
+│   │   ├── __init__.py
+│   │   └── seed.py                # (Устарел/Требует обновления, сейчас заполняем через shell)
+│   ├── admin.py                   # Настройка админки (добавлена сортировка, кнопка отмены)
+│   ├── models.py                  # Все модели данных (обновлены под новую логику)
+│   ├── views.py                   # Логика страниц (добавлена генерация перечня форм)
+│   ├── forms.py                   # Формы (Django Forms)
+│   └── urls.py                    # Маршруты
+├── pkp_ipr\                       # Конфигурация Django
+│   ├── settings.py                # (DATA_DIR для EXE, INSTALLED_APPS)
+│   └── urls.py
+├── templates\core\                # HTML-шаблоны
+│   ├── base.html
+│   ├── ipr_upload.html            # (Требует переделки под новый UI)
+│   └── ...
+├── static\css\app.css
+├── db.sqlite3
+├── manage.py
+├── run_server.py                  # Для сборки EXE
+└── venv\                          # Виртуальное окружение (создается локально!)
+2. Модели данных (core/models.py)
+Произведена существенная переработка справочника RegForm и связанных сущностей.
+
+2.1. Справочники
+TSO: ТСО (аббревиатура уникальна).
+
+SubjectRF: Субъекты РФ.
+
+Status (Статусы):
+
+entity_type, code, name.
+
+НОВОЕ: regenerate_forms (Boolean) — флаг, разрешающий автоматическую перегенерацию перечня форм на вкладке загрузки.
+
+RegForm (Регламентные формы):
+
+doc_type: form / passport.
+
+form_number: Текст (теперь поддерживает 11.1, 11.2).
+
+name, is_active.
+
+form_type: all_projects / branch_projects / no_projects.
+
+form_year: НОВОЕ поле (вместо year_offsets). Строка для комбинаций (например, ALL,-1, 0,1, NO).
+
+by_year_inside: НОВОЕ поле (вместо by_year). Строка для раскрытия по годам внутри формы.
+
+is_main: НОВОЕ поле. Флаг основной формы (только для Формы 2).
+
+hierarchy_nodes: НОВОЕ поле. ManyToManyField на HierarchyNode (для branch_projects, позволяет выбрать несколько узлов).
+
+HierarchyNode: Иерархия МЭ.
+
+project_assign_level (0,1,2,3) — 2 означает, что сюда можно вешать проекты.
+
+2.2. Транзакционные данные
+IPRVersion: Версия ИПР.
+
+Связана с Status. Код генерируется автоматически.
+
+Project: Мастер-проект. Ключ: tso + subject_rf + project_code.
+
+ProjectVersion: Версия проекта в рамках конкретной версии ИПР.
+
+2.3. Модели импорта (Staging)
+UploadedForm: Загруженная форма.
+
+ipr_version, reg_form.
+
+form_year: НОВОЕ поле (вместо disclosure_year). Год формы.
+
+file_name, raw_data, status, error_log.
+
+is_excluded: НОВОЕ поле (флаг исключения формы из настроек).
+
+progress_current, progress_total, raw_row_count.
+
+InterpretedData: (Пока не заполняется). Строки из формы.
+
+UnifiedProjectData: (Пока не заполняется). Единая модель проекта (JSON).
+
+3. Ключевая логика (core/views.py)
+В views.py добавлены функции для работы с новой логикой перечня форм.
+
+3.1. Генерация перечня форм
+python
+def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
+    # Превращает строку (ALL,-1, 0,1) в список конкретных годов.
+    # ALL = годы от year_start до year_end
+    # -1 = year_disclosure - 1
+    # 0 = year_disclosure
+    # ...
+python
+def generate_forms_for_ipr(ipr_version):
+    # 1. Проверяет статус (ipr_version.status.regenerate_forms).
+    # Если False - выходит, ничего не генерируя.
+    # 2. Берет все активные RegForm.
+    # 3. Для каждой формы вычисляет form_years через parse_form_years.
+    # 4. Делает get_or_create для UploadedForm.
+    # 5. Помечает is_excluded=True те формы, которые уже есть в UploadedForm, 
+    # но стали неактивными (is_active=False) в справочнике RegForm.
+ipr_upload_list(request, pk): Вызывает generate_forms_for_ipr, затем получает список UploadedForm и сортирует их математически (через Cast в FloatField), передает в шаблон ipr_upload.html.
+
+3.2. Загрузка и интерпретация
+upload_form_file: Pre-check (ТСО, год, название), чтение файла, сохранение в UploadedForm.
+
+interpret_form: Построчный разбор, создание Project и ProjectVersion. (Ограничено только созданием).
+
+4. Настройка Админки (core/admin.py)
+RegFormAdmin:
+
+Кастомная сортировка form_number_sorted (математическая, через Cast и FloatField).
+
+filter_horizontal для hierarchy_nodes.
+
+UploadedFormAdmin:
+
+Кастомная сортировка по reg_form__form_number.
+
+Общее: добавлен метод submit_buttons_bottom для кнопки «Закрыть без сохранения» (выход в список).
+
+5. База данных (Текущее состояние)
+Миграции применены (последняя 0011).
+
+Справочник RegForm содержит 22 записи (все формы 1-19, 11.1-11.3 и т.д.).
+
+Настройки form_year заполнены согласно документу «Уточнение логики»:
+
+Ф1: ALL,-1
+
+Ф2: NO (is_main=True)
+
+Ф5: 0,1
+
+Ф11.1, 12, 13, 14: branch_projects с привязанными узлами.
+
+Ф17, 18, 19: is_active=False (отключены от загрузки).
+
+
+
+Не актуальная!!! по состоянию на 10/11
 ===== \manage.py =====
 #!/usr/bin/env python
 """Django's command-line utility for administrative tasks."""

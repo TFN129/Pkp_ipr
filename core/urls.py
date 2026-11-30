@@ -17,6 +17,7 @@ urlpatterns = [
     
     # Загрузка и интерпретация
     path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
+    path('ipr/<int:pk>/upload/export/', views.ipr_upload_export, name='ipr_upload_export'), # <-- НОВАЯ СТРОКА 
     path('ipr/<int:ipr_pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
     path('ipr/<int:ipr_pk>/upload/<int:form_id>/<int:year>/', views.upload_form_file, name='upload_form_file'),
     path('ipr/<int:ipr_pk>/interpret/<int:upload_id>/', views.interpret_form, name='interpret_form'),

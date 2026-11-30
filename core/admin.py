@@ -22,7 +22,7 @@ class SubjectRFAdmin(admin.ModelAdmin):
 
 @admin.register(Status)
 class StatusAdmin(admin.ModelAdmin):
-    list_display = ('entity_type', 'code', 'name')
+    list_display = ('entity_type', 'code', 'name','regenerate_forms')
     list_filter = ('entity_type',)
 
 @admin.register(RegForm)
