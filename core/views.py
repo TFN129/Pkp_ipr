@@ -4,7 +4,7 @@ import time
 import openpyxl
 import json
 from io import BytesIO
-
+from urllib.parse import quote
 
 from django.db import connections
 from django.shortcuts import render, redirect, get_object_or_404
@@ -170,11 +170,16 @@ def ipr_export(request):
     ws.freeze_panes = 'A2'
     ws.row_dimensions[1].height = 30
 
-    filename = f"ipr_versions_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    response = HttpResponse(
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    # ДЕЛАЕМ ЕДИНЫЙ ФОРМАТ ДЛЯ ВЕРСИЙ ИПР
+    safe_title = "Версии ИПР"
+    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    filename = f"{safe_title}_{timestamp}.xlsx"
+
+    response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
+    
+    encoded_filename = quote(filename)
+    response['Content-Disposition'] = f"attachment; filename*=UTF-8''{encoded_filename}"
+    
     wb.save(response)
     return response
 
@@ -301,40 +306,43 @@ def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
                 
     return sorted(list(years))
 
+from django.db.models import Q # Убедитесь, что это есть в импортах сверху
 
 def generate_forms_for_ipr(ipr_version):
-    """Генерирует строки UploadedForm для конкретной версии ИПР согласно настройкам."""
-    # 1. Проверяем статус: нужно ли перегенерировать?
+    # Проверяем статус: нужно ли перегенерировать?
     if ipr_version.status and not ipr_version.status.regenerate_forms:
-        return  # Статус запрещает перегенерацию
+        return  
 
+    # 1. Создаем/обновляем активные формы
     active_forms = RegForm.objects.filter(is_active=True)
-    
     for reg_form in active_forms:
-        # Вычисляем годы для формы
         form_years = parse_form_years(
-            reg_form.form_year, 
-            ipr_version.year_start, 
-            ipr_version.year_end, 
-            ipr_version.year_disclosure
+            reg_form.form_year, ipr_version.year_start, ipr_version.year_end, ipr_version.year_disclosure
         )
-        
         for f_year in form_years:
-            # Создаем запись, если её нет
             UploadedForm.objects.get_or_create(
-                ipr_version=ipr_version,
-                reg_form=reg_form,
-                form_year=f_year,
-                defaults={'status': 'pending'}
+                ipr_version=ipr_version, reg_form=reg_form, form_year=f_year, 
+                defaults={'status': 'pending', 'is_excluded': False}
             )
-
-    # 2. Обработка форм, которые исключили из настроек
-    # Находим все загруженные формы для этой ИПР, которых нет в списке активных
-    excluded_forms = UploadedForm.objects.filter(ipr_version=ipr_version).exclude(reg_form__in=active_forms)
-    excluded_forms.update(is_excluded=True)
+            
+    # 2. ЖЕСТКАЯ ОЧИСТКА: Проходим по всем записям этой ИПР
+    all_uploaded = UploadedForm.objects.filter(ipr_version=ipr_version)
     
-    # Если форму вернули в настройки (сделали активной), снимаем флаг
-    UploadedForm.objects.filter(ipr_version=ipr_version, reg_form__in=active_forms).update(is_excluded=False)
+    for uf in all_uploaded:
+        # Если форма в справочнике стала НЕактивной
+        if not uf.reg_form.is_active:
+            # Если файл НЕ загружен - удаляем запись
+            if not uf.file_name or str(uf.file_name).strip() == '':
+                uf.delete()
+            else:
+                # Если файл загружен - помечаем как исключенную
+                uf.is_excluded = True
+                uf.save()
+        else:
+            # Если форма активна - снимаем флаг (на случай, если он был)
+            if uf.is_excluded:
+                uf.is_excluded = False
+                uf.save()
 
 def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
     """Вспомогательная функция: превращает строку 'ALL,-1' в список конкретных годов."""
@@ -359,48 +367,37 @@ def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
     return sorted(list(years))
 
 
-def generate_forms_for_ipr(ipr_version):
-    """Генерирует строки UploadedForm для конкретной версии ИПР согласно настройкам."""
-    # Проверяем статус: нужно ли перегенерировать?
-    if ipr_version.status and not ipr_version.status.regenerate_forms:
-        return  
+UPLOAD_EXPORT_COLUMNS = {
+    'form': ('Форма', lambda v: v.reg_form.name),
+    'year': ('Год формы', lambda v: v.form_year or '-'),
+    'type': ('Тип', lambda v: v.reg_form.get_form_type_display()),
+    'projects': ('Проектов', lambda v: v.progress_total or 0),
+    'rows': ('Строк', lambda v: v.raw_row_count or 0),
+    'status': ('Статус', lambda v: v.get_status_display()),
+    'excluded': ('Исключена', lambda v: 'Да' if v.is_excluded else 'Нет'),
+}
 
-    active_forms = RegForm.objects.filter(is_active=True)
-    
-    for reg_form in active_forms:
-        form_years = parse_form_years(
-            reg_form.form_year, 
-            ipr_version.year_start, 
-            ipr_version.year_end, 
-            ipr_version.year_disclosure
-        )
-        
-        for f_year in form_years:
-            UploadedForm.objects.get_or_create(
-                ipr_version=ipr_version,
-                reg_form=reg_form,
-                form_year=f_year,
-                defaults={'status': 'pending'}
-            )
-
-    # Обработка форм, которые исключили из настроек
-    excluded_forms = UploadedForm.objects.filter(ipr_version=ipr_version).exclude(reg_form__in=active_forms)
-    excluded_forms.update(is_excluded=True)
-    
-    UploadedForm.objects.filter(ipr_version=ipr_version, reg_form__in=active_forms).update(is_excluded=False)
+UPLOAD_EXPORT_COLUMNS = {
+    'form': ('Форма', lambda v: v.reg_form.name),
+    'year': ('Год формы', lambda v: v.form_year or '-'),
+    'type': ('Тип', lambda v: v.reg_form.get_form_type_display()),
+    'projects': ('Проектов', lambda v: v.progress_total or 0),
+    'rows': ('Строк', lambda v: v.raw_row_count or 0),
+    'status': ('Статус', lambda v: v.get_status_display()),
+    'excluded': ('Исключена', lambda v: 'Да' if v.is_excluded else 'Нет'),
+}
 
 def ipr_upload_list(request, pk):
     ipr = get_object_or_404(IPRVersion, pk=pk)
     generate_forms_for_ipr(ipr)
     
-    # Базовый запрос с числовой сортировкой
     from django.db.models.functions import Cast
     from django.db.models import FloatField, Q
     
+    # Базовый запрос с числовой сортировкой
     qs = UploadedForm.objects.filter(ipr_version=ipr)\
         .select_related('reg_form')\
-        .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))\
-        .order_by('form_num_val', 'form_year')
+        .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))
 
     # Фильтрация
     q = request.GET.get('q', '').strip()
@@ -415,28 +412,40 @@ def ipr_upload_list(request, pk):
     if type_filter:
         qs = qs.filter(reg_form__form_type=type_filter)
 
+    # Сортировка
+    sort_key = request.GET.get('sort', 'form')
+    sort_dir = request.GET.get('dir', 'asc')
+    
+    if sort_key == 'form':
+        order = ('' if sort_dir == 'asc' else '-') + 'form_num_val'
+    elif sort_key == 'year':
+        order = ('' if sort_dir == 'asc' else '-') + 'form_year'
+    elif sort_key == 'status':
+        order = ('' if sort_dir == 'asc' else '-') + 'status'
+    else:
+        order = 'form_num_val'
+
+    # Применяем сортировку и вторичный ключ (год формы)
+    qs = qs.order_by(order, 'form_year')
+
     ctx = {
         'ipr': ipr,
         'forms': qs,
+        'export_cols': UPLOAD_EXPORT_COLUMNS,
         'filter_q': q,
         'filter_status': status_filter,
         'filter_type': type_filter,
-        'form_types': RegForm.FORM_TYPE_CHOICES, # Для выпадающего списка
+        'form_types': RegForm.FORM_TYPE_CHOICES,
+        'sort_key': sort_key,
+        'sort_dir': sort_dir,
     }
     return render(request, 'core/ipr_upload.html', ctx)
 
 def ipr_upload_export(request, pk):
-    """Экспорт перечня форм в Excel с учетом фильтров."""
+    """Экспорт перечня форм в Excel с учетом видимых колонок и фильтров."""
     ipr = get_object_or_404(IPRVersion, pk=pk)
+    qs = UploadedForm.objects.filter(ipr_version=ipr).select_related('reg_form')
     
-    from django.db.models.functions import Cast
-    from django.db.models import FloatField
-    
-    qs = UploadedForm.objects.filter(ipr_version=ipr)\
-        .select_related('reg_form')\
-        .annotate(form_num_val=Cast('reg_form__form_number', output_field=FloatField()))\
-        .order_by('form_num_val', 'form_year')
-
     # Применяем те же фильтры, что и в ipr_upload_list
     q = request.GET.get('q', '').strip()
     if q:
@@ -448,37 +457,48 @@ def ipr_upload_export(request, pk):
     if type_filter:
         qs = qs.filter(reg_form__form_type=type_filter)
 
+    # Получаем колонки из JS (через параметр cols)
+    cols_param = request.GET.get('cols', '')
+    if cols_param:
+        cols = [c for c in cols_param.split(',') if c in UPLOAD_EXPORT_COLUMNS]
+    else:
+        cols = list(UPLOAD_EXPORT_COLUMNS.keys())
+
     wb = Workbook()
     ws = wb.active
-    ws.title = 'Формы ИПР'
+    ws.title = 'Регламентные формы'
 
-    headers = ['Форма', 'Год формы', 'Тип', 'Проектов', 'Строк', 'Статус загрузки', 'Исключена']
-    for col_idx, h in enumerate(headers, start=1):
-        cell = ws.cell(row=1, column=col_idx, value=h)
+    # Заголовки
+    for col_idx, col_key in enumerate(cols, start=1):
+        cell = ws.cell(row=1, column=col_idx, value=UPLOAD_EXPORT_COLUMNS[col_key][0])
         cell.font = Font(bold=True)
         cell.fill = PatternFill('solid', fgColor='D9E1F2')
         cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
 
+    # Данные
     for row_idx, obj in enumerate(qs, start=2):
-        ws.cell(row=row_idx, column=1, value=obj.reg_form.name)
-        ws.cell(row=row_idx, column=2, value=obj.form_year or '-')
-        ws.cell(row=row_idx, column=3, value=obj.reg_form.get_form_type_display())
-        ws.cell(row=row_idx, column=4, value=obj.progress_total or 0)
-        ws.cell(row=row_idx, column=5, value=obj.raw_row_count or 0)
-        
-        status_map = {'pending': 'Ожидает', 'success': 'Успешно', 'error': 'Ошибка'}
-        ws.cell(row=row_idx, column=6, value=status_map.get(obj.status, obj.status))
-        ws.cell(row=row_idx, column=7, value='Да' if obj.is_excluded else 'Нет')
+        for col_idx, col_key in enumerate(cols, start=1):
+            ws.cell(row=row_idx, column=col_idx, value=UPLOAD_EXPORT_COLUMNS[col_key][1](obj))
 
-    for col_idx in range(1, 8):
+    # Ширина
+    for col_idx in range(1, len(cols) + 1):
         ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 25
     ws.freeze_panes = 'A2'
 
-    filename = f"upload_forms_{ipr.code}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
+    # НОВЫЙ ФОРМАТ ИМЕНИ ФАЙЛА
+    safe_title = f"Регламентные формы {ipr.code}".replace(' ', '_').replace(':', '-').replace('(', '').replace(')', '')
+    timestamp = datetime.now().strftime('%Y%m%d-%H%M%S')
+    filename = f"{safe_title}_{timestamp}.xlsx"
+
     response = HttpResponse(content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet')
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
+    
+    # КОДИРУЕМ ИМЯ ФАЙЛА ДЛЯ БРАУЗЕРА (чтобы кириллица не превращалась в "загруженное")
+    encoded_filename = quote(filename)
+    response['Content-Disposition'] = f"attachment; filename*=UTF-8''{encoded_filename}"
+    
     wb.save(response)
     return response
+
 # ---------- Версии проектов ----------
 
 PROJECT_SORT_FIELDS = {
@@ -764,12 +784,20 @@ def upload_form_file(request, ipr_pk, form_id, year):
 
             # СОХРАНЯЕМ (только если проверки прошли)
             UploadedForm.objects.update_or_create(
-                ipr_version=ipr, reg_form=form, disclosure_year=year,
+                ipr_version=ipr, 
+                reg_form=form, 
+                form_year=year,  # <--- ИСПРАВЛЕНО: теперь form_year
                 defaults={
-                    'file_name': file.name, 'raw_data': raw_data, 'status': 'success', 'error_log': '',
-                    'progress_total': projects_count, 'raw_row_count': len(raw_data)
+                    'file_name': file.name, 
+                    'raw_data': raw_data, 
+                    'status': 'success', 
+                    'error_log': '',
+                    'progress_total': projects_count, 
+                    'raw_row_count': len(raw_data),
+                    'is_excluded': False # <--- ДОБАВЛЕНО: если загружаем файл, форма перестает быть исключенной
                 }
             )
+
             messages.success(request, f'Файл "{file.name}" загружен. Найдено проектов: {projects_count}.')
             
         except Exception as e:

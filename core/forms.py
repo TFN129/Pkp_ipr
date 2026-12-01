@@ -13,7 +13,7 @@ class IPRVersionForm(forms.ModelForm):
             'order_number', 'order_date',
             'comparison_approved', 'comparison_previous',
             'publication_date', 'planned_check_date', 'actual_check_date',
-            'note',
+            'status', 'note',
         ]
         widgets = {
             'order_date': forms.DateInput(attrs={'type': 'date'}),

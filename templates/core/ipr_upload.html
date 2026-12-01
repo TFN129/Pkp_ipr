@@ -1,9 +1,14 @@
 {% extends "core/base.html" %}
 {% load static %}
-{% block title %}Загрузка форм ИПР{% endblock %}
+{% block title %}Регламентные формы ИПР{% endblock %}
 {% block content %}
 <p><a href="{% url 'ipr_detail' ipr.pk %}">← Вернуться в карточку ИПР</a></p>
-<h1>Загрузка и интерпретация: {{ ipr.code }}</h1>
+<h1>Регламентные формы: {{ ipr.code }}</h1>
+{% if ipr.status and not ipr.status.regenerate_forms %}
+<div style="background-color: #fff3cd; color: #856404; padding: 12px; border: 1px solid #ffeeba; border-radius: 4px; margin-bottom: 16px; font-size: 14px;">
+    <strong>⚠️ Внимание!</strong> Текущий статус версии ИПР <b>«{{ ipr.status.name }}»</b> запрещает автоматическую перегенерацию перечня форм. Список зафиксирован и не будет меняться при изменении справочника форм.
+</div>
+{% endif %}
 <p style="color: #666;">ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}</p>
 
 <div style="margin: 16px 0; display: flex; gap: 10px;">
@@ -12,9 +17,9 @@
     <button class="btn" style="background-color: #dc3545; color: white;">🗑️ Очистить все данные</button>
 </div>
 
-<!-- Панель фильтров и кнопок -->
+<!-- Панель фильтров -->
 <div style="background: #f8f9fa; padding: 12px; border: 1px solid #dee2e6; border-radius: 4px; margin-bottom: 16px;">
-    <form method="get" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px;">
+    <form method="get" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px;">
         <!-- Левая часть: Фильтры -->
         <div style="display: flex; gap: 12px; align-items: flex-end;">
             <div>
@@ -47,52 +52,54 @@
 
         <!-- Правая часть: Кнопки управления -->
         <div style="display: flex; gap: 8px;">
-            <button type="button" class="btn btn-secondary" onclick="toggleColumnsPanel()" title="Настроить столбцы" style="padding: 6px 10px;">⚙️ Настройка</button>
-            <!-- Кнопка экспорта передает текущие GET-параметры фильтрации -->
-            <a href="{% url 'ipr_upload_export' ipr.pk %}?{{ request.GET.urlencode }}" class="btn" style="background-color: #198754; color: white; padding: 6px 10px; text-decoration: none;" title="Экспорт в Excel">📥 Экспорт</a>
+            <!-- Используем темно-серый цвет (#5c636a), как в ИПР, и иконку шестеренки -->
+            <button type="button" class="btn" data-tt-settings="upload-forms" style="background-color: #5c636a; color: white; padding: 6px 12px; border-radius: 4px; border: none;">
+                <i class="bi bi-gear"></i> Настроить столбцы
+            </button>
+            
+            <!-- Используем синий цвет (#0d6efd), как в ИПР, и иконку выгрузки -->
+            <button type="button" class="btn" data-tt-export="upload-forms" data-tt-export-url="{% url 'ipr_upload_export' ipr.pk %}" style="background-color: #0d6efd; color: white; padding: 6px 12px; border-radius: 4px; border: none;">
+                <i class="bi bi-box-arrow-down"></i> Экспорт в Excel
+            </button>
         </div>
+
+
     </form>
-    
-    <!-- Выпадающая панель настройки столбцов (скрыта по умолчанию) -->
-    <div id="columnsPanel" style="display: none; margin-top: 10px; padding: 10px; border: 1px solid #dee2e6; background: white; border-radius: 4px;">
-        <span style="font-size: 12px; font-weight: bold; margin-right: 10px;">Видимые столбцы:</span>
-        <label><input type="checkbox" checked onchange="toggleCol(0)"> Форма</label>
-        <label><input type="checkbox" checked onchange="toggleCol(1)"> Год формы</label>
-        <label><input type="checkbox" checked onchange="toggleCol(2)"> Тип</label>
-        <label><input type="checkbox" checked onchange="toggleCol(3)"> Проектов/Строк</label>
-        <label><input type="checkbox" checked onchange="toggleCol(4)"> Статус</label>
-        <label><input type="checkbox" checked onchange="toggleCol(5)"> Действия</label>
-    </div>
 </div>
 
-<table id="formsTable" style="width: 100%; border-collapse: collapse; font-size: 14px;">
+<table data-table-tools data-table-id="upload-forms" style="width: 100%; border-collapse: collapse; font-size: 14px;">
     <thead>
         <tr style="background: #f4f6f8; text-align: left;">
-            <th class="col-0" style="padding: 10px; border: 1px solid #dee2e6;">Форма</th>
-            <th class="col-1" style="padding: 10px; border: 1px solid #dee2e6;">Год формы</th>
-            <th class="col-2" style="padding: 10px; border: 1px solid #dee2e6;">Тип</th>
-            <th class="col-3" style="padding: 10px; border: 1px solid #dee2e6;">Проектов / Строк</th>
-            <th class="col-4" style="padding: 10px; border: 1px solid #dee2e6;">Статус загрузки</th>
-            <th class="col-5" style="padding: 10px; border: 1px solid #dee2e6;">Действия</th>
+            <th data-col="form" data-label="Форма" data-sortable="form" style="padding: 10px; border: 1px solid #dee2e6;">Форма</th>
+            <th data-col="year" data-label="Год формы" data-sortable="year" style="padding: 10px; border: 1px solid #dee2e6;">Год формы</th>
+            <th data-col="type" data-label="Тип" style="padding: 10px; border: 1px solid #dee2e6;">Тип</th>
+            <th data-col="projects" data-label="Проектов" style="padding: 10px; border: 1px solid #dee2e6;">Проектов</th>
+            <th data-col="rows" data-label="Строк" style="padding: 10px; border: 1px solid #dee2e6;">Строк</th>
+            <th data-col="status" data-label="Статус загрузки" data-sortable="status" style="padding: 10px; border: 1px solid #dee2e6;">Статус загрузки</th>
+            <th data-col="excluded" data-label="Исключена" style="padding: 10px; border: 1px solid #dee2e6;">Исключена</th>
+            <th data-col="actions" data-label="Действия" style="padding: 10px; border: 1px solid #dee2e6;">Действия</th>
         </tr>
     </thead>
     <tbody>
         {% for form in forms %}
         <tr style="{% if form.is_excluded %}background-color: #f8d7da; color: #721c24;{% endif %}">
-            <td class="col-0" style="padding: 8px; border: 1px solid #dee2e6;">
+            <td data-col="form" style="padding: 8px; border: 1px solid #dee2e6;">
                 {{ form.reg_form.name }}
                 {% if form.reg_form.is_main %}<span style="background: #198754; color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">Основная</span>{% endif %}
-                {% if form.is_excluded %}<span style="background: #dc3545; color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">Исключена</span>{% endif %}
             </td>
-            <td class="col-1" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.form_year|default:"-" }}</td>
-            <td class="col-2" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.reg_form.get_form_type_display }}</td>
-            <td class="col-3" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.progress_total|default:"0" }} / {{ form.raw_row_count|default:"0" }}</td>
-            <td class="col-4" style="padding: 8px; border: 1px solid #dee2e6;">
+            <td data-col="year" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.form_year|default:"-" }}</td>
+            <td data-col="type" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.reg_form.get_form_type_display }}</td>
+            <td data-col="projects" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.progress_total|default:"0" }}</td>
+            <td data-col="rows" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.raw_row_count|default:"0" }}</td>
+            <td data-col="status" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.status == 'success' %}<span style="color: green;">✅ Успешно</span>
                 {% elif form.status == 'error' %}<span style="color: red;">❌ Ошибка</span>
                 {% else %}<span style="color: gray;">⏳ Ожидает</span>{% endif %}
             </td>
-            <td class="col-5" style="padding: 8px; border: 1px solid #dee2e6;">
+            <td data-col="excluded" style="padding: 8px; border: 1px solid #dee2e6;">
+                {% if form.is_excluded %}<span style="color: #dc3545;">Да</span>{% else %}Нет{% endif %}
+            </td>
+            <td data-col="actions" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.file_name %}
                     <button class="btn btn-sm btn-warning" title="Интерпретировать">⚙️</button>
                     <button class="btn btn-sm btn-danger" title="Очистить">🗑️</button>
@@ -104,31 +111,12 @@
         </tr>
         {% empty %}
         <tr>
-            <td colspan="6" style="text-align: center; padding: 20px; color: #666;">Нет сформированных форм по заданным фильтрам.</td>
+            <td colspan="8" style="text-align: center; padding: 20px; color: #666;">Нет сформированных форм по заданным фильтрам.</td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 
-<!-- Скрипт настройки видимости столбцов -->
-<script>
-    function toggleColumnsPanel() {
-        const panel = document.getElementById('columnsPanel');
-        panel.style.display = panel.style.display === 'none' ? 'block' : 'none';
-    }
-
-    function toggleCol(index) {
-        const cells = document.querySelectorAll('.col-' + index);
-        let isVisible = true;
-        
-        // Определяем, скрываем или показываем (по первой ячейке)
-        if (cells[0].style.display !== 'none') {
-            isVisible = false;
-        }
-        
-        cells.forEach(cell => {
-            cell.style.display = isVisible ? '' : 'none';
-        });
-    }
-</script>
+<!-- Подключаем скрипт в самом конце -->
+<script src="{% static 'js/table_tools.js' %}"></script>
 {% endblock %}
