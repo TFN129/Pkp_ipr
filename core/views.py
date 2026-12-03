@@ -703,6 +703,9 @@ def upload_form_file(request, ipr_pk, form_id, year):
         form = get_object_or_404(RegForm, pk=form_id)
         file = request.FILES['file']
         
+        # 1. Обрабатываем параметр года (если пришел '0' или пусто, значит год не задан)
+        form_year_val = None if year in ['0', 'None', ''] else int(year)
+        
         try:
             import openpyxl, re
             wb = openpyxl.load_workbook(file, data_only=True)
@@ -712,7 +715,6 @@ def upload_form_file(request, ipr_pk, form_id, year):
                 clean_row = [str(cell) if cell is not None else "" for cell in row]
                 raw_data.append(clean_row)
             
-            # ПРОВЕРКА ШАПКИ
             def clean_text(text):
                 text = str(text).lower()
                 text = re.sub(r'[«»"\'()]', '', text)
@@ -722,31 +724,41 @@ def upload_form_file(request, ipr_pk, form_id, year):
             expected_tso = clean_text(ipr.tso.full_name)
             expected_form_name = clean_text(form.name) 
             found_tso = False
-            found_year = False
+            found_year_disclosure = False
             found_form_name = False
+            found_form_year = False if form_year_val else True # Если год формы не задан, проверка не нужна
             
+            # Объединяем весь верх файла для проверок
+            header_text = ""
             for check_row in raw_data[:30]:
                 row_text = " ".join([str(c) for c in check_row if c])
-                clean_row_text = clean_text(row_text)
+                header_text += clean_text(row_text) + " "
+            
+            # Проверка 1: ТСО
+            if "инвестиционная программа" in header_text and expected_tso in header_text:
+                found_tso = True
                 
-                if "инвестиционная программа" in clean_row_text and expected_tso in clean_row_text:
-                    found_tso = True
+            # Проверка 2: Год раскрытия ИПР
+            match_disclosure = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', header_text)
+            if match_disclosure and match_disclosure.group(1) == str(ipr.year_disclosure):
+                found_year_disclosure = True
                 
-                if "год раскрытия информации" in clean_row_text:
-                    match = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', clean_row_text)
-                    if match and match.group(1) != str(year):
-                        raise ValueError(f"Несовпадение года! В файле: {match.group(1)}, выбран: {year}.")
-                    found_year = True if match else False
+            # Проверка 3: Название формы
+            if expected_form_name.split('.')[0].strip() in header_text:
+                found_form_name = True
                 
-                if "форма" in clean_row_text and expected_form_name.split('.')[0].strip() in clean_row_text:
-                    found_form_name = True
+            # Проверка 4: Год формы (если он задан)
+            if form_year_val:
+                match_form_year = re.search(r'на\s+(\d{4})\s+год', header_text)
+                if match_form_year and match_form_year.group(1) == str(form_year_val):
+                    found_form_year = True
             
             if not found_tso: raise ValueError("Название организации не совпадает с карточкой ИПР.")
-            if not found_year: raise ValueError(f"Не найден 'Год раскрытия информации: {year}'.")
-            if not found_form_name: raise ValueError(f"Не найдено название '{form.name}'.")
+            if not found_year_disclosure: raise ValueError(f"Не найден или не совпадает 'Год раскрытия информации: {ipr.year_disclosure}'.")
+            if not found_form_name: raise ValueError(f"Не найдено название формы '{form.name}'.")
+            if not found_form_year: raise ValueError(f"Не найден год формы 'на {form_year_val} год'.")
             
-            # СЧИТАЕМ ПРОЕКТЫ
-                        # СЧИТАЕМ ПРОЕКТЫ
+            # СЧИТЫВАЕМ ПРОЕКТЫ
             projects_count = 0
             header_idx = -1
             code_col = -1
@@ -764,29 +776,18 @@ def upload_form_file(request, ipr_pk, form_id, year):
             if header_idx != -1 and code_col != -1:
                 for row in raw_data[header_idx + 1:]:
                     if not row or len(row) <= code_col: continue
-                    
                     code = str(row[code_col]).strip()
                     name = str(row[name_col]).strip() if name_col != -1 else ""
-
-                    # 1. Исключаем пустые, группы (Г) и "нд"
-                    if not code or code.lower() in ['нд', '', 'none', 'г']:
-                        continue
-
-                    # 2. Исключаем строку нумерации столбцов (1, 2, 3...)
-                    if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3':
-                        continue
-
-                    # 3. Доп. защита: если и код, и имя — просто цифры (например, 3 и 4)
-                    if code.isdigit() and name.isdigit():
-                        continue
-
+                    if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+                    if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3': continue
+                    if code.isdigit() and name.isdigit(): continue
                     projects_count += 1
 
-            # СОХРАНЯЕМ (только если проверки прошли)
+            # СОХРАНЯЕМ
             UploadedForm.objects.update_or_create(
                 ipr_version=ipr, 
                 reg_form=form, 
-                form_year=year,  # <--- ИСПРАВЛЕНО: теперь form_year
+                form_year=form_year_val,
                 defaults={
                     'file_name': file.name, 
                     'raw_data': raw_data, 
@@ -794,17 +795,16 @@ def upload_form_file(request, ipr_pk, form_id, year):
                     'error_log': '',
                     'progress_total': projects_count, 
                     'raw_row_count': len(raw_data),
-                    'is_excluded': False # <--- ДОБАВЛЕНО: если загружаем файл, форма перестает быть исключенной
+                    'is_excluded': False 
                 }
             )
-
-            messages.success(request, f'Файл "{file.name}" загружен. Найдено проектов: {projects_count}.')
+            messages.success(request, f'Файл "{file.name}" загружен. Проверки пройдены. Найдено проектов: {projects_count}.')
             
         except Exception as e:
-            # ЕСЛИ ОШИБКА - НИЧЕГО НЕ СОХРАНЯЕМ В БАЗУ!
             messages.error(request, f'Ошибка загрузки: {e}')
             
     return redirect('ipr_upload_list', pk=ipr_pk)
+
 
 def interpret_form(request, ipr_pk, upload_id):
     """Интерпретирует конкретный загруженный файл."""
@@ -905,9 +905,12 @@ def interpret_form(request, ipr_pk, upload_id):
 
 def delete_uploaded_file(request, ipr_pk, upload_id):
     """Удаляет загруженный файл из базы данных."""
-    if request.method == 'POST':
-        upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version_id=ipr_pk)
-        file_name = upload.file_name
-        upload.delete()
-        messages.success(request, f'Файл "{file_name}" успешно удален. Вы можете загрузить новый.')
+    # Убрали проверку if request.method == 'POST': чтобы работала обычная ссылка <a>
+  
+    upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version_id=ipr_pk)
+    file_name = upload.file_name
+    
+    upload.delete()
+    messages.success(request, f'Файл "{file_name}" успешно удален. Вы можете загрузить новый.')
+    
     return redirect('ipr_upload_list', pk=ipr_pk)

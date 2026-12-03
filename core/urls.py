@@ -15,14 +15,14 @@ urlpatterns = [
     path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
     path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
     
-    # Загрузка и интерпретация
+    ## Загрузка и интерпретация
     path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
     path('ipr/<int:pk>/upload/export/', views.ipr_upload_export, name='ipr_upload_export'), # <-- НОВАЯ СТРОКА 
-    path('ipr/<int:ipr_pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
-    path('ipr/<int:ipr_pk>/upload/<int:form_id>/<int:year>/', views.upload_form_file, name='upload_form_file'),
+    # path('ipr/<int:ipr_pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
     path('ipr/<int:ipr_pk>/interpret/<int:upload_id>/', views.interpret_form, name='interpret_form'),
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/delete/', views.delete_uploaded_file, name='delete_uploaded_file'),
-    
+    path('ipr/<int:ipr_pk>/upload/<int:form_id>/<str:year>/', views.upload_form_file, name='upload_form_file'),
+
     # Версии проектов
     path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
     path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),

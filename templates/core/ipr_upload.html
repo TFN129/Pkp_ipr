@@ -12,60 +12,47 @@
 <p style="color: #666;">ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}</p>
 
 <div style="margin: 16px 0; display: flex; gap: 10px;">
-    <button class="btn" style="background-color: #0d6efd; color: white;">📂 Загрузить пакет из папки</button>
-    <button class="btn" style="background-color: #6c757d; color: white;">⚙️ Запустить интерпретацию всех</button>
-    <button class="btn" style="background-color: #dc3545; color: white;">🗑️ Очистить все данные</button>
+    <a href="#" class="btn">📂 Загрузить пакет из папки</a>
+    <a href="#" class="btn">⚙️ Запустить интерпретацию всех</a>
+    <a href="#" class="btn">🗑️ Очистить все данные</a>
 </div>
 
 <!-- Панель фильтров -->
-<div style="background: #f8f9fa; padding: 12px; border: 1px solid #dee2e6; border-radius: 4px; margin-bottom: 16px;">
-    <form method="get" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-end; flex-wrap: wrap; gap: 10px;">
-        <!-- Левая часть: Фильтры -->
-        <div style="display: flex; gap: 12px; align-items: flex-end;">
-            <div>
-                <label style="font-size: 12px; color: #666; display: block;">Поиск:</label>
-                <input type="text" name="q" value="{{ filter_q }}" placeholder="Название формы..." style="padding: 6px; border: 1px solid #ccc; border-radius: 4px; width: 150px;">
-            </div>
-            <div>
-                <label style="font-size: 12px; color: #666; display: block;">Статус:</label>
-                <select name="status" style="padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
-                    <option value="">Все</option>
-                    <option value="pending" {% if filter_status == 'pending' %}selected{% endif %}>⏳ Ожидает</option>
-                    <option value="success" {% if filter_status == 'success' %}selected{% endif %}>✅ Успешно</option>
-                    <option value="error" {% if filter_status == 'error' %}selected{% endif %}>❌ Ошибка</option>
-                </select>
-            </div>
-            <div>
-                <label style="font-size: 12px; color: #666; display: block;">Тип:</label>
-                <select name="form_type" style="padding: 6px; border: 1px solid #ccc; border-radius: 4px;">
-                    <option value="">Все</option>
-                    {% for code, name in form_types %}
-                    <option value="{{ code }}" {% if filter_type == code %}selected{% endif %}>{{ name }}</option>
-                    {% endfor %}
-                </select>
-            </div>
-            <div>
-                <button type="submit" class="btn" style="background-color: #0d6efd; color: white; padding: 6px 12px;">Применить</button>
-                <a href="{% url 'ipr_upload_list' ipr.pk %}" class="btn btn-secondary" style="padding: 6px 12px;">Сброс</a>
-            </div>
-        </div>
-
-        <!-- Правая часть: Кнопки управления -->
-        <div style="display: flex; gap: 8px;">
-            <!-- Используем темно-серый цвет (#5c636a), как в ИПР, и иконку шестеренки -->
-            <button type="button" class="btn" data-tt-settings="upload-forms" style="background-color: #5c636a; color: white; padding: 6px 12px; border-radius: 4px; border: none;">
-                <i class="bi bi-gear"></i> Настроить столбцы
-            </button>
+<!-- ЕДИНАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ -->
+<form method="get" class="table-toolbar" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin: 16px 0;">
+    
+    <div style="display: flex; gap: 12px; align-items: flex-start;">
+        <div style="display: flex; gap: 8px; margin: 0; align-items: center; flex-wrap: wrap;">
+            <input type="text" name="q" value="{{ filter_q }}" placeholder="Название формы..." style="width: 180px;">
             
-            <!-- Используем синий цвет (#0d6efd), как в ИПР, и иконку выгрузки -->
-            <button type="button" class="btn" data-tt-export="upload-forms" data-tt-export-url="{% url 'ipr_upload_export' ipr.pk %}" style="background-color: #0d6efd; color: white; padding: 6px 12px; border-radius: 4px; border: none;">
-                <i class="bi bi-box-arrow-down"></i> Экспорт в Excel
-            </button>
+            <select name="status">
+                <option value="">Все статусы</option>
+                <option value="pending" {% if filter_status == 'pending' %}selected{% endif %}>⏳ Ожидает</option>
+                <option value="success" {% if filter_status == 'success' %}selected{% endif %}>✅ Успешно</option>
+                <option value="error" {% if filter_status == 'error' %}selected{% endif %}>❌ Ошибка</option>
+            </select>
+
+            <select name="form_type">
+                <option value="">Все типы</option>
+                {% for code, name in form_types %}
+                <option value="{{ code }}" {% if filter_type == code %}selected{% endif %}>{{ name }}</option>
+                {% endfor %}
+            </select>
+
+            <button type="submit" class="btn">Применить</button>
+            <a href="{% url 'ipr_upload_list' ipr.pk %}" class="btn-link" style="white-space: nowrap;">Сбросить</a>
         </div>
+    </div>
 
-
-    </form>
-</div>
+    <div style="display: flex; gap: 8px; margin-left: auto;">
+        <button type="button" class="btn btn-secondary" data-tt-settings="upload-forms" style="white-space: nowrap;">
+            <i class="bi bi-gear"></i> Настроить столбцы
+        </button>
+        <button type="button" class="btn" data-tt-export="upload-forms" data-tt-export-url="{% url 'ipr_upload_export' ipr.pk %}" style="white-space: nowrap;">
+            <i class="bi bi-download"></i> Экспорт в Excel
+        </button>
+    </div>
+</form>
 
 <table data-table-tools data-table-id="upload-forms" style="width: 100%; border-collapse: collapse; font-size: 14px;">
     <thead>
@@ -99,15 +86,27 @@
             <td data-col="excluded" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.is_excluded %}<span style="color: #dc3545;">Да</span>{% else %}Нет{% endif %}
             </td>
-            <td data-col="actions" style="padding: 8px; border: 1px solid #dee2e6;">
+            <td data-col="actions" class="actions-cell" style="text-align: center; white-space: nowrap;">
                 {% if form.file_name %}
-                    <button class="btn btn-sm btn-warning" title="Интерпретировать">⚙️</button>
-                    <button class="btn btn-sm btn-danger" title="Очистить">🗑️</button>
-                    <button class="btn btn-sm btn-info" title="Лог">📄</button>
+                    <!-- Кнопка Интерпретации (пока не активна) -->
+                    <a href="#" title="Интерпретировать" style="color: #6c757d; pointer-events: none;"><i class="bi bi-gear"></i></a>
+                    
+                    <!-- Кнопка Лога -->
+                    <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог загрузки"><i class="bi bi-file-text"></i></a>
+                    
+                    <!-- Кнопка Удаления -->
+                    <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" class="delete" title="Удалить" onclick="return confirm('Удалить запись о загрузке формы?');"><i class="bi bi-trash"></i></a>
                 {% else %}
-                    <button class="btn btn-sm btn-primary" title="Загрузить файл">📂</button>
+                    <!-- Кнопка Загрузки файла (вызывает скрытый input) -->
+                    <a href="#" onclick="document.getElementById('file_{{ form.id }}').click(); return false;" title="Загрузить файл"><i class="bi bi-cloud-arrow-up"></i></a>
+                    <form method="post" enctype="multipart/form-data" action="{% url 'upload_form_file' ipr.pk form.reg_form.id form.form_year|default:'0' %}" style="display:none;">
+                        {% csrf_token %}
+                        <input type="file" name="file" id="file_{{ form.id }}" accept=".xlsx, .xls" onchange="this.form.submit()">
+                    </form>
                 {% endif %}
             </td>
+
+
         </tr>
         {% empty %}
         <tr>
