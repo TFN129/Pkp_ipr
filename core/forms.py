@@ -91,12 +91,10 @@ class ProjectVersionForm(forms.ModelForm):
 
     class Meta:
         model = ProjectVersion
-        fields = [
-            'name',
-            'hierarchy_code',
-            'stage',
-            'year_start', 'year_end',
-        ]
+    class Meta:
+        model = ProjectVersion
+        fields = ['project', 'ipr_version']
+        
         widgets = {
             'hierarchy_code': forms.TextInput(attrs={
                 'placeholder': 'Например, 1.1.1.3',

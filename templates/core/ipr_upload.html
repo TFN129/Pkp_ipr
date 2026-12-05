@@ -4,11 +4,13 @@
 {% block content %}
 <p><a href="{% url 'ipr_detail' ipr.pk %}">← Вернуться в карточку ИПР</a></p>
 <h1>Регламентные формы: {{ ipr.code }}</h1>
+
 {% if ipr.status and not ipr.status.regenerate_forms %}
 <div style="background-color: #fff3cd; color: #856404; padding: 12px; border: 1px solid #ffeeba; border-radius: 4px; margin-bottom: 16px; font-size: 14px;">
     <strong>⚠️ Внимание!</strong> Текущий статус версии ИПР <b>«{{ ipr.status.name }}»</b> запрещает автоматическую перегенерацию перечня форм. Список зафиксирован и не будет меняться при изменении справочника форм.
 </div>
 {% endif %}
+
 <p style="color: #666;">ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}</p>
 
 <div style="margin: 16px 0; display: flex; gap: 10px;">
@@ -18,17 +20,16 @@
 </div>
 
 <!-- Панель фильтров -->
-<!-- ЕДИНАЯ ПАНЕЛЬ ИНСТРУМЕНТОВ -->
 <form method="get" class="table-toolbar" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin: 16px 0;">
-    
     <div style="display: flex; gap: 12px; align-items: flex-start;">
         <div style="display: flex; gap: 8px; margin: 0; align-items: center; flex-wrap: wrap;">
             <input type="text" name="q" value="{{ filter_q }}" placeholder="Название формы..." style="width: 180px;">
-            
+
             <select name="status">
                 <option value="">Все статусы</option>
                 <option value="pending" {% if filter_status == 'pending' %}selected{% endif %}>⏳ Ожидает</option>
-                <option value="success" {% if filter_status == 'success' %}selected{% endif %}>✅ Успешно</option>
+                <option value="success" {% if filter_status == 'success' %}selected{% endif %}>✅ Загружена</option>
+                <option value="projects_created" {% if filter_status == 'projects_created' %}selected{% endif %}>📦 Проекты созданы</option>
                 <option value="error" {% if filter_status == 'error' %}selected{% endif %}>❌ Ошибка</option>
             </select>
 
@@ -62,7 +63,7 @@
             <th data-col="type" data-label="Тип" style="padding: 10px; border: 1px solid #dee2e6;">Тип</th>
             <th data-col="projects" data-label="Проектов" style="padding: 10px; border: 1px solid #dee2e6;">Проектов</th>
             <th data-col="rows" data-label="Строк" style="padding: 10px; border: 1px solid #dee2e6;">Строк</th>
-            <th data-col="status" data-label="Статус загрузки" data-sortable="status" style="padding: 10px; border: 1px solid #dee2e6;">Статус загрузки</th>
+            <th data-col="status" data-label="Статус" data-sortable="status" style="padding: 10px; border: 1px solid #dee2e6;">Статус</th>
             <th data-col="excluded" data-label="Исключена" style="padding: 10px; border: 1px solid #dee2e6;">Исключена</th>
             <th data-col="actions" data-label="Действия" style="padding: 10px; border: 1px solid #dee2e6;">Действия</th>
         </tr>
@@ -79,33 +80,49 @@
             <td data-col="projects" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.progress_total|default:"0" }}</td>
             <td data-col="rows" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.raw_row_count|default:"0" }}</td>
             <td data-col="status" style="padding: 8px; border: 1px solid #dee2e6;">
-                {% if form.status == 'success' %}<span style="color: green;">✅ Успешно</span>
+                {% if form.status == 'success' %}<span style="color: green;">✅ Загружена</span>
+                {% elif form.status == 'projects_created' %}<span style="color: #0d6efd;">📦 Проекты созданы</span>
                 {% elif form.status == 'error' %}<span style="color: red;">❌ Ошибка</span>
                 {% else %}<span style="color: gray;">⏳ Ожидает</span>{% endif %}
             </td>
             <td data-col="excluded" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.is_excluded %}<span style="color: #dc3545;">Да</span>{% else %}Нет{% endif %}
             </td>
-            <td data-col="actions" class="actions-cell" style="text-align: center; white-space: nowrap;">
-                {% if form.file_name %}
-                    <!-- Кнопка Интерпретации (пока не активна) -->
-                    <a href="#" title="Интерпретировать" style="color: #6c757d; pointer-events: none;"><i class="bi bi-gear"></i></a>
-                    
-                    <!-- Кнопка Лога -->
-                    <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог загрузки"><i class="bi bi-file-text"></i></a>
-                    
-                    <!-- Кнопка Удаления -->
-                    <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" class="delete" title="Удалить" onclick="return confirm('Удалить запись о загрузке формы?');"><i class="bi bi-trash"></i></a>
-                {% else %}
-                    <!-- Кнопка Загрузки файла (вызывает скрытый input) -->
+
+
+            <td data-col="actions" class="actions-cell" style="padding: 8px; border: 1px solid #dee2e6; text-align: center; white-space: nowrap;">
+                {% if form.status == 'error' %}
+                    <!-- Ошибка: Лог, Удалить -->
+                    <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог ошибок"><i class="bi bi-file-text"></i></a>
+                    <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" title="Удалить" onclick="return confirm('Удалить форму?');"><i class="bi bi-trash"></i></a>
+
+                {% elif form.status == 'pending' %}
+                    <!-- Ожидает: Загрузить (скрытый input) -->
                     <a href="#" onclick="document.getElementById('file_{{ form.id }}').click(); return false;" title="Загрузить файл"><i class="bi bi-cloud-arrow-up"></i></a>
                     <form method="post" enctype="multipart/form-data" action="{% url 'upload_form_file' ipr.pk form.reg_form.id form.form_year|default:'0' %}" style="display:none;">
                         {% csrf_token %}
                         <input type="file" name="file" id="file_{{ form.id }}" accept=".xlsx, .xls" onchange="this.form.submit()">
                     </form>
+
+                {% else %}
+                    <!-- Загружена (success или projects_created) -->
+                    {% if form.reg_form.form_type == 'no_projects' %}
+                        <!-- Без проектов: сразу Интерпретировать -->
+                        <a href="{% url 'interpret_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Интерпретировать"><i class="bi bi-gear"></i></a>
+                    {% else %}
+                        <!-- С проектами -->
+                        {% if form.status == 'success' %}
+                            <a href="{% url 'create_projects_for_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Создать проекты"><i class="bi bi-box-seam"></i></a>
+                        {% elif form.status == 'projects_created' %}
+                            <a href="{% url 'interpret_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Интерпретировать"><i class="bi bi-gear"></i></a>
+                        {% endif %}
+                    {% endif %}
+
+                    <!-- Лог, Удалить (всегда после загрузки) -->
+                    <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог ошибок"><i class="bi bi-file-text"></i></a>
+                    <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" title="Удалить" onclick="return confirm('Удалить форму?');"><i class="bi bi-trash"></i></a>
                 {% endif %}
             </td>
-
 
         </tr>
         {% empty %}
@@ -116,6 +133,5 @@
     </tbody>
 </table>
 
-<!-- Подключаем скрипт в самом конце -->
 <script src="{% static 'js/table_tools.js' %}"></script>
 {% endblock %}

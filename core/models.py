@@ -252,16 +252,7 @@ class Project(models.Model):
         return f"{self.project_code} ({self.tso.short_name}, {self.subject_rf.name})"
 
 class ProjectVersion(models.Model):
-    """Версия проекта в конкретной версии ИПР."""
-    STAGE_CHOICES = [
-        ('', '—'),
-        ('П', 'П — проектирование'),
-        ('С', 'С — строительство'),
-        ('Н', 'Н — новое строительство'),
-        ('И', 'И — иное'),
-        ('З', 'З — завершён'),
-    ]
-
+    """Версия проекта в конкретной версии ИПР (техническая связка)."""
     project = models.ForeignKey(
         Project, on_delete=models.CASCADE,
         related_name='versions',
@@ -273,25 +264,8 @@ class ProjectVersion(models.Model):
         verbose_name="Версия ИПР",
     )
     version_number = models.IntegerField(default=0, verbose_name="Номер версии проекта")
-    code = models.CharField(max_length=150, unique=True, blank=True, verbose_name="Код версии проекта")
-    name = models.CharField(max_length=500, verbose_name="Наименование проекта")
-
-    # Два поля иерархии: загруженное и справочное
-    hierarchy_code = models.CharField(
-        max_length=20, blank=True,
-        verbose_name="Код узла иерархии (как в форме)",
-        help_text="Например, 1.1.1.3",
-    )
-    hierarchy_node = models.ForeignKey(
-        HierarchyNode, on_delete=models.PROTECT,
-        null=True, blank=True,
-        verbose_name="Узел иерархии (справочник)",
-        help_text="Заполняется автоматически, если код найден в справочнике",
-    )
-
-    stage = models.CharField(max_length=2, choices=STAGE_CHOICES, blank=True, verbose_name="Стадия реализации")
-    year_start = models.IntegerField(null=True, blank=True, verbose_name="Год начала")
-    year_end = models.IntegerField(null=True, blank=True, verbose_name="Год окончания")
+    code = models.CharField(max_length=150, blank=True, verbose_name="Код версии проекта")
+    
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -311,30 +285,51 @@ class ProjectVersion(models.Model):
 
         # Код версии
         self.code = f"{self.project.project_code}/V{self.version_number:03d}"
-
-        # Автопоиск узла иерархии по коду (если код задан)
-        if self.hierarchy_code:
-            self.hierarchy_node = HierarchyNode.objects.filter(code=self.hierarchy_code).first()
-        else:
-            self.hierarchy_node = None
-
         super().save(*args, **kwargs)
 
     def __str__(self):
         return self.code or f"{self.project.project_code} v{self.version_number}"
 
-    @property
-    def hierarchy_status(self):
-        """Статус сопоставления узла: 'ok' / 'not_found' / 'wrong_level' / 'empty'."""
-        if not self.hierarchy_code:
-            return 'empty'
-        if not self.hierarchy_node:
-            return 'not_found'
-        if self.hierarchy_node.project_assign_level != 2:
-            return 'wrong_level'
-        return 'ok'
+class ProjectFormLink(models.Model):
+    # Ссылка на версию проекта (ЧТО мы нашли)
+    project_version = models.ForeignKey(
+        'ProjectVersion', 
+        on_delete=models.CASCADE, 
+        related_name='form_links',
+        verbose_name="Версия проекта"
+    )
+    
+    # Ссылка на загруженную форму (ГДЕ мы это нашли)
+    uploaded_form = models.ForeignKey(
+        'UploadedForm', 
+        on_delete=models.CASCADE, 
+        related_name='project_links',
+        verbose_name="Загруженная форма"
+    )
+    
+    # Ссылка на узел иерархии из справочника (ИНТЕРПРЕТИРОВАННЫЙ код)
+    hierarchy_node = models.ForeignKey(
+        'HierarchyNode', 
+        on_delete=models.SET_NULL, # Если узел удалят из справочника, связь просто обнулится
+        null=True, 
+        blank=True,
+        verbose_name="Узел иерархии"
+    )
+    
+    created_at = models.DateTimeField(
+        auto_now_add=True, 
+        verbose_name="Дата создания"
+    )
 
-    # ==========================================
+    class Meta:
+        verbose_name = "Связь проекта и формы"
+        verbose_name_plural = "Связи проектов и форм"
+        # Защита от дублей: один проект (версия) в одной форме может быть только один раз
+        unique_together = ('project_version', 'uploaded_form')
+
+    def __str__(self):
+        return f"{self.project_version} в {self.uploaded_form}"
+
 # МОДЕЛИ ДЛЯ ЭТАПА 2: ЗАГРУЗКА И ИНТЕРПРЕТАЦИЯ
 # ==========================================
 
@@ -349,8 +344,8 @@ class UploadedForm(models.Model):
     file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
     raw_data = models.JSONField(null=True, blank=True, verbose_name="Сырые данные (JSON)")
     
-    STATUS_CHOICES = [('pending', 'Ожидает'), ('success', 'Успешно'), ('error', 'Ошибка')]
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус загрузки")
+    STATUS_CHOICES = [('pending', 'Ожидает'), ('success', 'Загружена'), ('error', 'Ошибка'), ('projects_created', 'Проекты созданы')]
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус")
     error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
     uploaded_at = models.DateTimeField(auto_now_add=True)
 
@@ -402,3 +397,61 @@ class UnifiedProjectData(models.Model):
     class Meta:
         verbose_name = "Единая модель проекта"
         verbose_name_plural = "Единые модели проектов"
+
+
+class ReconciliationResult(models.Model):
+    """Хранит результаты проверки сходимости проектов."""
+    STATUS_CHOICES = [
+        ('OK', 'Без ошибок'),
+        ('ERROR', 'С ошибками'),
+    ]
+
+    ipr_version = models.ForeignKey(
+        IPRVersion, 
+        on_delete=models.CASCADE, 
+        related_name='reconciliation_results',
+        verbose_name="Версия ИПР"
+    )
+    project = models.ForeignKey(
+        Project, 
+        on_delete=models.CASCADE,
+        verbose_name="Проект"
+    )
+    hierarchy_code = models.CharField(
+        max_length=50, 
+        blank=True, 
+        null=True, 
+        verbose_name="Код иерархии"
+    )
+    overall_status = models.CharField(
+        max_length=10, 
+        choices=STATUS_CHOICES, 
+        default='OK',
+        verbose_name="Общий статус"
+    )
+    
+    # Здесь будет храниться словарь: {"id_загруженной_формы": "код_статуса"}
+    # Например: {"1": "GREEN_PLUS", "2": "RED_MINUS"}
+    form_statuses = models.JSONField(
+        default=dict, 
+        verbose_name="Статусы по формам"
+    )
+    
+    error_notes = models.TextField(
+        blank=True, 
+        verbose_name="Примечание"
+    )
+    
+    created_at = models.DateTimeField(
+        auto_now_add=True, 
+        verbose_name="Дата проверки"
+    )
+
+    class Meta:
+        verbose_name = "Результат сверки"
+        verbose_name_plural = "Результаты сверки"
+        # Уникальность: в одной ИПР у одного проекта с одинаковой иерархией только один результат
+        unique_together = ('ipr_version', 'project', 'hierarchy_code')
+
+    def __str__(self):
+        return f"Сверка: {self.project.project_code} (иер: {self.hierarchy_code})"        

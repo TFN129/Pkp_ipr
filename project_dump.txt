@@ -1,4 +1,232 @@
-﻿# 📦 PROJECT DUMP: ПКП ИПР ТСО (Актуально на 04.12.2026)
+﻿==================================================
+PROJECT DUMP: ПКП ИПР ТСО
+Дата обновления: 06.12.2026
+==================================================
+
+--- core/models.py (Ключевые изменения) ---
+
+class ProjectVersion(models.Model):
+    """Версия проекта в конкретной версии ИПР (техническая связка)."""
+    project = models.ForeignKey(Project, on_delete=models.CASCADE, related_name='versions')
+    ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='project_versions')
+    version_number = models.IntegerField(default=0)
+    code = models.CharField(max_length=150, blank=True) # Убран unique=True
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ['project', 'ipr_version']
+
+    def save(self, *args, **kwargs):
+        if not self.version_number:
+            max_v = ProjectVersion.objects.filter(project=self.project).aggregate(m=models.Max('version_number'))['m'] or 0
+            self.version_number = max_v + 1
+        self.code = f"{self.project.project_code}/V{self.version_number:03d}"
+        super().save(*args, **kwargs)
+
+class ProjectFormLink(models.Model):
+    """Связь проекта (версии) с загруженной формой."""
+    project_version = models.ForeignKey('ProjectVersion', on_delete=models.CASCADE, related_name='form_links')
+    uploaded_form = models.ForeignKey('UploadedForm', on_delete=models.CASCADE, related_name='project_links')
+    hierarchy_node = models.ForeignKey('HierarchyNode', on_delete=models.SET_NULL, null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('project_version', 'uploaded_form')
+
+class ReconciliationResult(models.Model):
+    """Результаты проверки сходимости."""
+    ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='reconciliation_results')
+    project = models.ForeignKey(Project, on_delete=models.CASCADE)
+    hierarchy_code = models.CharField(max_length=50, blank=True, null=True)
+    overall_status = models.CharField(max_length=10, choices=[('OK', 'Без ошибок'), ('ERROR', 'С ошибками')], default='OK')
+    form_statuses = models.JSONField(default=dict)
+    error_notes = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        unique_together = ('ipr_version', 'project', 'hierarchy_code')
+
+    # В UploadedForm добавлен статус:
+    # STATUS_CHOICES = [('pending', 'Ожидает'), ('success', 'Загружена'), ('error', 'Ошибка'), ('projects_created', 'Проекты созданы')]
+
+--- core/views.py (Ключевые функции) ---
+
+import openpyxl
+from collections import defaultdict
+# В импортах моделей добавлены ProjectFormLink, ReconciliationResult, HierarchyNode
+
+def create_projects_for_form(request, ipr_pk, upload_id):
+    """Создает проекты и связи из формы, с проверкой на дубли и 0 проектов."""
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version=ipr)
+    
+    if upload.status == 'error':
+        messages.error(request, 'Форма содержит ошибки. Удалите её.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    try:
+        raw_data = upload.raw_data
+        header_row_index = -1
+        col_indices = {'code': -1, 'name': -1, 'stage': -1, 'year_start': -1, 'year_end': -1, 'hier': -1}
+        
+        # ... (Поиск шапки, сбор кодов проектов, проверка на дубли) ...
+        # (Если дубли - raise ValueError)
+
+        projects_created = 0
+        for row in raw_data[header_row_index + 1:]:
+            # ... (Пропуск пустых строк) ...
+            code = str(row[col_indices['code']]).strip()
+            hier_code = str(row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
+            
+            # Поиск иерархии в справочнике (только level 2)
+            hierarchy_node = None
+            if hier_code:
+                hierarchy_node = HierarchyNode.objects.filter(code=hier_code, project_assign_level=2).first()
+
+            project, _ = Project.objects.get_or_create(tso=ipr.tso, subject_rf=ipr.subject_rf, project_code=code)
+            pv, _ = ProjectVersion.objects.get_or_create(project=project, ipr_version=ipr)
+            
+            ProjectFormLink.objects.get_or_create(
+                project_version=pv,
+                uploaded_form=upload,
+                defaults={'hierarchy_node': hierarchy_node}
+            )
+            projects_created += 1
+
+        # Проверка на 0 проектов
+        if upload.reg_form.form_type != 'no_projects' and projects_created == 0:
+            raise ValueError("Форма данного типа должна содержать проекты, но их не найдено.")
+
+        upload.status = 'projects_created'
+        upload.save()
+        messages.success(request, f'Проекты созданы. Обработано: {projects_created}.')
+        
+    except Exception as e:
+        upload.status = 'error'
+        upload.error_log = str(e)
+        upload.save()
+        messages.error(request, f'Ошибка создания проектов: {e}')
+
+    return redirect('ipr_upload_list', pk=ipr.pk)
+
+
+def delete_uploaded_file(request, ipr_pk, upload_id):
+    """Удаляет форму и запускает "сборщик мусора" для очистки сирот."""
+    upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version_id=ipr_pk)
+    file_name = upload.file_name
+    upload.delete()
+    
+    # Сборщик мусора
+    orphan_versions = ProjectVersion.objects.filter(ipr_version_id=ipr_pk, form_links__isnull=True).distinct()
+    deleted_versions_count = 0
+    deleted_projects_count = 0
+    
+    for pv in orphan_versions:
+        project = pv.project
+        pv.delete()
+        deleted_versions_count += 1
+        if not project.versions.exists():
+            project.delete()
+            deleted_projects_count += 1
+            
+    messages.success(request, f'Файл "{file_name}" удален. Очищено версий: {deleted_versions_count}, проектов: {deleted_projects_count}.')
+    return redirect('ipr_upload_list', pk=ipr_pk)
+
+
+def reconcile_projects(request, ipr_pk):
+    """Движок сверки проектов между формами."""
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    forms = UploadedForm.objects.filter(ipr_version=ipr, project_links__isnull=False).distinct().select_related('reg_form')
+    main_form = forms.filter(reg_form__is_main=True).first()
+    
+    if not main_form:
+        messages.error(request, 'Ошибка: Основная форма (Форма 2) не загружена или по ней не созданы проекты.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    ReconciliationResult.objects.filter(ipr_version=ipr).delete()
+    matrix = {}
+
+    # ШАГ 1: Наполнение по Основной форме
+    for link in main_form.project_links.select_related('project_version__project', 'hierarchy_node'):
+        proj_code = link.project_version.project.project_code
+        hier_code = link.hierarchy_node.code if link.hierarchy_node else ''
+        key = (proj_code, hier_code)
+        matrix[key] = {'project': link.project_version.project, 'hier': hier_code, 'statuses': {main_form.id: 'GREEN_PLUS'}, 'errors': []}
+
+    # ШАГ 2: Проход по доп. формам
+    for form in forms:
+        if form.id == main_form.id: continue
+        is_branch = form.reg_form.form_type == 'branch_projects'
+        allowed_nodes = [n.code for n in form.reg_form.hierarchy_nodes.all()]
+        
+        for link in form.project_links.select_related('project_version__project', 'hierarchy_node'):
+            proj_code = link.project_version.project.project_code
+            hier_code = link.hierarchy_node.code if link.hierarchy_node else ''
+            key = (proj_code, hier_code)
+            
+            if key in matrix:
+                matrix[key]['statuses'][form.id] = 'GREEN_PLUS'
+                if is_branch and hier_code not in allowed_nodes:
+                    matrix[key]['statuses'][form.id] = 'PURPLE_PLUS'
+                    matrix[key]['errors'].append(f'{form.reg_form.name}: иерархия не соответствует форме')
+            else:
+                project_in_main_key = next((k for k in matrix if k[0] == proj_code), None)
+                if project_in_main_key:
+                    matrix[key] = {'project': link.project_version.project, 'hier': hier_code, 'statuses': {main_form.id: 'ORANGE_MINUS', form.id: 'ORANGE_PLUS'}, 'errors': [f'{form.reg_form.name}: сочетание проект + иерархия не соответствует основной']}
+                    matrix[project_in_main_key]['statuses'][form.id] = 'ORANGE_MINUS'
+                    matrix[project_in_main_key]['errors'].append(f'{form.reg_form.name}: сочетание проект + иерархия не соответствует основной')
+                else:
+                    matrix[key] = {'project': link.project_version.project, 'hier': hier_code, 'statuses': {main_form.id: 'RED_MINUS', form.id: 'RED_PLUS'}, 'errors': [f'{form.reg_form.name}: нет проекта в основной форме']}
+
+    # ШАГ 3: Обратная проверка
+    for form in forms:
+        if form.id == main_form.id: continue
+        is_branch = form.reg_form.form_type == 'branch_projects'
+        allowed_nodes = [n.code for n in form.reg_form.hierarchy_nodes.all()]
+        
+        for key, data in matrix.items():
+            if form.id not in data['statuses']:
+                if form.reg_form.form_type == 'all_projects':
+                    data['statuses'][form.id] = 'RED_MINUS'
+                    data['errors'].append(f'{form.reg_form.name}: нет проекта в дополнительной форме')
+                elif is_branch and data['hier'] in allowed_nodes:
+                    data['statuses'][form.id] = 'RED_MINUS'
+                    data['errors'].append(f'{form.reg_form.name}: нет проекта в дополнительной форме')
+
+    # ШАГ 4: Сохранение
+    for key, data in matrix.items():
+        overall = 'OK' if all(s == 'GREEN_PLUS' for s in data['statuses'].values()) else 'ERROR'
+        notes = '; '.join(sorted(list(set(data['errors']))))
+        ReconciliationResult.objects.create(
+            ipr_version=ipr, project=data['project'], hierarchy_code=data['hier'],
+            overall_status=overall, form_statuses={str(k): v for k, v in data['statuses'].items()}, error_notes=notes
+        )
+
+    messages.success(request, f'Проверка завершена. Обработано строк: {len(matrix)}.')
+    return redirect('ipr_upload_list', pk=ipr.pk)
+
+--- core/urls.py (Добавленные маршруты) ---
+path('ipr/<int:ipr_pk>/upload/<int:upload_id>/create-projects/', views.create_projects_for_form, name='create_projects_for_form'),
+path('ipr/<int:ipr_pk>/reconcile/', views.reconcile_projects, name='reconcile_projects'),
+
+--- core/admin.py ---
+# Зарегистрированы ProjectFormLink и ReconciliationResult.
+# В ProjectFormLinkAdmin добавлен action export_to_excel.
+# В ProjectVersionAdmin и ProjectFormLinkAdmin исправлены list_display под новые поля.
+
+--- templates/core/ipr_upload.html ---
+# Полностью обновлен блок <td class="actions-cell" data-col="actions">
+# Используются пиктограммы Bootstrap (bi-cloud-arrow-up, bi-box-seam, bi-gear, bi-file-text, bi-trash).
+# Логика: 
+# - error: Лог, Удалить
+# - pending: Загрузить
+# - success + no_projects: Интерпретировать
+# - success + all_projects/branch_projects: Создать проекты
+# - projects_created: Интерпретировать
+
+**** прошлая версия ****
+# 📦 PROJECT DUMP: ПКП ИПР ТСО (Актуально на 04.12.2026)
 
 ## 1. Общая структура
 Django-проект. Локальная БД SQLite (`db.sqlite3`). Сборка EXE через PyInstaller.
