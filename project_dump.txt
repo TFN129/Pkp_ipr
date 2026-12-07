@@ -1,5 +1,56 @@
 ﻿==================================================
 PROJECT DUMP: ПКП ИПР ТСО
+Дата обновления: 07.12.2026
+==================================================
+
+--- core/models.py (Ключевые изменения) ---
+class IPRVersion(models.Model):
+    # ...
+    is_reconciling = models.BooleanField(default=False, verbose_name="Идет расчет сверки")
+
+class UploadedForm(models.Model):
+    # Удалено поле raw_data
+    # ... метаданные ...
+    
+class UploadedFormRawData(models.Model):
+    uploaded_form = models.OneToOneField(UploadedForm, on_delete=models.CASCADE, related_name='rawdata')
+    data = models.JSONField(verbose_name="Сырые данные (JSON)")
+
+--- core/views.py (Ключевые функции) ---
+import threading
+from django.db import connection
+from openpyxl.cell import WriteOnlyCell
+
+# Оптимизированная загрузка (разделение данных)
+def upload_form_file(request, ipr_pk, form_id, year):
+    # ...
+    form_obj, _ = UploadedForm.objects.update_or_create(...)
+    UploadedFormRawData.objects.update_or_create(uploaded_form=form_obj, defaults={'data': raw_data})
+
+# Оптимизированное создание проектов (bulk_create)
+def create_projects_for_form(request, ipr_pk, upload_id):
+    # ... сбор в списки new_projects, new_project_versions, links_to_create ...
+    Project.objects.bulk_create(new_projects, ignore_conflicts=True)
+    ProjectVersion.objects.bulk_create(new_project_versions, ignore_conflicts=True)
+    ProjectFormLink.objects.bulk_create(links_to_create, ignore_conflicts=True)
+
+# Асинхронная сверка
+def reconcile_projects(request, ipr_pk):
+    # Установка флага is_reconciling = True, запуск threading.Thread(target=_do_reconcile_in_thread)
+    
+def _do_reconcile_in_thread(ipr_pk):
+    # Логика расчета matrix, сохранение через ReconciliationResult.objects.bulk_create, 
+    # в finally: connection.close() и is_reconciling = False
+
+# Оптимизированный экспорт
+def export_reconcile_matrix(request, ipr_pk):
+    wb = openpyxl.Workbook(write_only=True)
+    ws = wb.create_sheet(title="Сверка проектов")
+    # Использование WriteOnlyCell с fill=PatternFill(...)
+
+**** прошлая версия
+==================================================
+PROJECT DUMP: ПКП ИПР ТСО
 Дата обновления: 06.12.2026
 ==================================================
 

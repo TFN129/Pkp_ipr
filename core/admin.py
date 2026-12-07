@@ -2,7 +2,8 @@ from django.contrib import admin
 from .models import (
     TSO, SubjectRF, Status, RegForm, HierarchyNode,
     IPRVersion, Project, ProjectVersion,
-    UploadedForm, InterpretedData, UnifiedProjectData, # <-- Добавили новые модели для импорта
+    UploadedForm, UploadedFormRawData, 
+    InterpretedData, UnifiedProjectData, # <-- Добавили новые модели для импорта
     ProjectFormLink, ReconciliationResult
 )
 
@@ -75,9 +76,9 @@ class HierarchyNodeAdmin(admin.ModelAdmin):
 class IPRVersionAdmin(admin.ModelAdmin):
     list_display = (
         'code', 'tso', 'subject_rf', 'year_disclosure',
-        'version_number', 'is_approved', 'status',
+        'version_number', 'is_approved', 'status', 'reconciliation_status',  
     )
-    list_filter = ('is_approved', 'year_disclosure', 'status', 'tso')
+    list_filter = ('is_approved', 'year_disclosure', 'status', 'tso', 'reconciliation_status')
     search_fields = ('code', 'tso__short_name', 'subject_rf__name')
     readonly_fields = ('code', 'version_number', 'created_at', 'updated_at')
     ordering = ('-year_disclosure', '-version_number')
@@ -217,3 +218,29 @@ class ProjectFormLinkAdmin(admin.ModelAdmin):
         list_filter = ('overall_status', 'ipr_version')
         search_fields = ('project__project_code', 'hierarchy_code')
         readonly_fields = ('created_at',)
+
+
+    @admin.register(UploadedFormRawData)
+    class UploadedFormRawDataAdmin(admin.ModelAdmin):
+        list_display = ('get_ipr', 'get_form_name', 'get_file_name', 'get_year')
+        list_filter = ('uploaded_form__ipr_version', 'uploaded_form__reg_form')
+        search_fields = ('uploaded_form__ipr_version__code', 'uploaded_form__file_name', 'uploaded_form__reg_form__name')
+        readonly_fields = ('uploaded_form', 'data')
+
+        @admin.display(description='Версия ИПР')
+        def get_ipr(self, obj):
+            if obj.uploaded_form and obj.uploaded_form.ipr_version:
+                return obj.uploaded_form.ipr_version.code
+            return '—'
+
+        @admin.display(description='Форма')
+        def get_form_name(self, obj):
+            return obj.uploaded_form.reg_form.name if obj.uploaded_form.reg_form else '—'
+
+        @admin.display(description='Файл')
+        def get_file_name(self, obj):
+            return obj.uploaded_form.file_name or '—'
+
+        @admin.display(description='Год формы')
+        def get_year(self, obj):
+            return obj.uploaded_form.form_year or '—'   

@@ -11,11 +11,46 @@
 </div>
 {% endif %}
 
-<p style="color: #666;">ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}</p>
+<p style="color: #666; margin-bottom: 10px;">
+    ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}
+    
+    <!-- НОВЫЙ БЛОК: Статус проверки -->
+    <span style="margin-left: 20px; font-weight: bold;">Статус сверки проектов:</span>
+    {% if ipr.is_reconciling %}
+        <span style="background-color: #fff3cd; color: #856404; padding: 3px 8px; border-radius: 4px; font-size: 12px;">⏳ Идет расчет...</span>
+    {% elif ipr.reconciliation_status == 'NOT_RUN' %}
+        <span style="background-color: #e2e3e5; color: #383d41; padding: 3px 8px; border-radius: 4px; font-size: 12px;">⚪ Не выполнена</span>
+    {% elif ipr.reconciliation_status == 'OK' %}
+        <span style="background-color: #d4edda; color: #155724; padding: 3px 8px; border-radius: 4px; font-size: 12px;">🟢 Без ошибок</span>
+    {% elif ipr.reconciliation_status == 'ERROR' %}
+        <span style="background-color: #f8d7da; color: #721c24; padding: 3px 8px; border-radius: 4px; font-size: 12px;">🔴 С ошибками</span>
+    {% endif %}
+</p>
 
-<div style="margin: 16px 0; display: flex; gap: 10px;">
+<div style="margin: 16px 0; display: flex; gap: 10px; flex-wrap: wrap;">
     <a href="#" class="btn">📂 Загрузить пакет из папки</a>
     <a href="#" class="btn">⚙️ Запустить интерпретацию всех</a>
+    
+    {% if has_active_processes or ipr.is_reconciling %}
+        <!-- Если есть процессы, кнопка заблокирована -->
+        <button class="btn" disabled title="Дождитесь завершения текущих операций в формах" style="opacity: 0.5; cursor: not-allowed;">
+            <i class="bi bi-check2-square"></i> Проверить проекты
+        </button>
+    {% else %}
+        {% if has_reconciliation_results %}
+            <a href="{% url 'project_reconciliation_matrix' ipr.pk %}" class="btn" style="background-color: #198754; color: white; border-color: #198754; font-weight: bold;">
+                <i class="bi bi-table"></i> Показать результаты сверки
+            </a>
+            <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn btn-secondary" onclick="return confirm('Вы уверены, что хотите пересчитать результаты сверки?');" title="Пересчитать">
+                <i class="bi bi-arrow-clockwise"></i> Пересчитать
+            </a>
+        {% else %}
+            <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn">
+                <i class="bi bi-check2-square"></i> Проверить проекты
+            </a>
+        {% endif %}
+    {% endif %}
+    
     <a href="#" class="btn">🗑️ Очистить все данные</a>
 </div>
 
@@ -66,6 +101,7 @@
             <th data-col="status" data-label="Статус" data-sortable="status" style="padding: 10px; border: 1px solid #dee2e6;">Статус</th>
             <th data-col="excluded" data-label="Исключена" style="padding: 10px; border: 1px solid #dee2e6;">Исключена</th>
             <th data-col="actions" data-label="Действия" style="padding: 10px; border: 1px solid #dee2e6;">Действия</th>
+            <th data-col="file_name" data-label="Название файла" data-sortable="file_name" style="padding: 10px; border: 1px solid #dee2e6;">Название файла</th>
         </tr>
     </thead>
     <tbody>
@@ -81,17 +117,25 @@
             <td data-col="rows" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.raw_row_count|default:"0" }}</td>
             <td data-col="status" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.status == 'success' %}<span style="color: green;">✅ Загружена</span>
+                {% elif form.status == 'loading' %}<span style="color: #0d6efd;">⏳ Выполняется загрузка...</span>
+                {% elif form.status == 'creating_projects' %}<span style="color: #0d6efd;">⏳ Создаются проекты...</span>
+                {% elif form.status == 'deleting' %}<span style="color: #0d6efd;">⏳ Выполняется удаление...</span>
                 {% elif form.status == 'projects_created' %}<span style="color: #0d6efd;">📦 Проекты созданы</span>
                 {% elif form.status == 'error' %}<span style="color: red;">❌ Ошибка</span>
-                {% else %}<span style="color: gray;">⏳ Ожидает</span>{% endif %}
+                {% else %}<span style="color: gray;">⏳ Ожидает</span>{% endif %} 
             </td>
             <td data-col="excluded" style="padding: 8px; border: 1px solid #dee2e6;">
                 {% if form.is_excluded %}<span style="color: #dc3545;">Да</span>{% else %}Нет{% endif %}
             </td>
 
-
             <td data-col="actions" class="actions-cell" style="padding: 8px; border: 1px solid #dee2e6; text-align: center; white-space: nowrap;">
-                {% if form.status == 'error' %}
+                {% if form.status == 'loading' or form.status == 'creating_projects' or form.status == 'deleting' %}
+                    <!-- БЛОКИРОВКА: Если идет процесс, показываем часики и скрываем кнопки -->
+                    <span style="color: #0d6efd; font-size: 13px;" title="Выполняется операция...">
+                        <i class="bi bi-hourglass-split"></i> Подождите...
+                    </span>
+
+                {% elif form.status == 'error' %}
                     <!-- Ошибка: Лог, Удалить -->
                     <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог ошибок"><i class="bi bi-file-text"></i></a>
                     <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" title="Удалить" onclick="return confirm('Удалить форму?');"><i class="bi bi-trash"></i></a>
@@ -124,14 +168,36 @@
                 {% endif %}
             </td>
 
+            <td data-col="file_name" style="padding: 8px; border: 1px solid #dee2e6; font-size: 12px; color: #555;">
+                {{ form.file_name|default:"—" }}
+            </td>
         </tr>
         {% empty %}
         <tr>
-            <td colspan="8" style="text-align: center; padding: 20px; color: #666;">Нет сформированных форм по заданным фильтрам.</td>
+            <td colspan="9" style="text-align: center; padding: 20px; color: #666;">Нет сформированных форм по заданным фильтрам.</td>
         </tr>
         {% endfor %}
     </tbody>
 </table>
 
 <script src="{% static 'js/table_tools.js' %}"></script>
+
+<script>
+    function confirmReconciliation(hasResults) {
+        if (hasResults) {
+            return confirm('Проверка уже была выполнена ранее. Если вы вносили изменения (загружали новые формы или удаляли их), старые результаты будут перезаписаны. Выполнить перерасчет?');
+        }
+        return true; // Если результатов нет, запускаем сразу
+    }
+</script>
+
+{% if ipr.is_reconciling %}
+<script>
+    setTimeout(function() {
+        window.location.reload();
+    }, 5000);
+</script>
+{% endif %}
+
+
 {% endblock %}

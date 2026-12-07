@@ -186,6 +186,19 @@ class IPRVersion(models.Model):
     note = models.TextField(blank=True, verbose_name="Примечание")
     result = models.TextField(blank=True, verbose_name="Результат проверки")
     status = models.ForeignKey(Status, on_delete=models.SET_NULL, null=True, blank=True, verbose_name="Статус")
+    # НОВОЕ ПОЛЕ: Статус проверки сходимости проектов
+    RECONCILIATION_CHOICES = [
+        ('NOT_RUN', 'Не выполнена'),
+        ('OK', 'Без ошибок'),
+        ('ERROR', 'С ошибками'),
+    ]
+    reconciliation_status = models.CharField(
+        max_length=10,
+        choices=RECONCILIATION_CHOICES,
+        default='NOT_RUN',
+        verbose_name="Статус проверки проектов"
+    )
+    
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -233,6 +246,7 @@ class IPRVersion(models.Model):
     def __str__(self):
         return self.code or f"ИПР {self.tso} {self.year_disclosure} (v{self.version_number})"
 
+    is_reconciling = models.BooleanField(default=False, verbose_name="Идет расчет сверки")
 
 class Project(models.Model):
     """Мастер-справочник проектов ТСО (сквозной, не привязан к версии ИПР)."""
@@ -342,9 +356,17 @@ class UploadedForm(models.Model):
     form_year = models.IntegerField(null=True, blank=True, verbose_name="Год формы")
 
     file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
-    raw_data = models.JSONField(null=True, blank=True, verbose_name="Сырые данные (JSON)")
     
-    STATUS_CHOICES = [('pending', 'Ожидает'), ('success', 'Загружена'), ('error', 'Ошибка'), ('projects_created', 'Проекты созданы')]
+    STATUS_CHOICES = [
+        ('pending', 'Ожидает'),
+        ('loading', 'Выполняется загрузка...'),
+        ('success', 'Загружена'),
+        ('creating_projects', 'Создаются проекты...'),
+        ('projects_created', 'Проекты созданы'),
+        ('deleting', 'Выполняется удаление...'),
+        ('error', 'Ошибка')
+    ] 
+  
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус")
     error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -359,6 +381,12 @@ class UploadedForm(models.Model):
         verbose_name="Исключена из настроек",
         help_text="Ставится автоматически, если форма загружена, но в справочнике стала неактивной"
     )
+
+    def __str__(self):
+        form_name = self.reg_form.name if self.reg_form else "Без формы"
+        year = f" (год: {self.form_year})" if self.form_year else ""
+        file_info = f" - {self.file_name}" if self.file_name else " - (файл не загружен)"
+        return f"{form_name}{year}{file_info}"
 
     class Meta:
         verbose_name = "Загруженная форма"
@@ -375,6 +403,23 @@ class UploadedForm(models.Model):
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
         unique_together = ['ipr_version', 'reg_form', 'form_year']
+
+class UploadedFormRawData(models.Model):
+    """Тяжелые сырые данные (JSON) вынесены в отдельную таблицу."""
+    uploaded_form = models.OneToOneField(
+        UploadedForm, 
+        on_delete=models.CASCADE, 
+        related_name='rawdata',
+        verbose_name="Загруженная форма"
+    )
+    data = models.JSONField(verbose_name="Сырые данные (JSON)")
+
+    class Meta:
+        verbose_name = "Сырые данные формы"
+        verbose_name_plural = "Сырые данные форм"
+
+    def __str__(self):
+        return f"Данные для: {self.uploaded_form}"
 
 class InterpretedData(models.Model):
     """Хранит данные, разложенные по проектам."""

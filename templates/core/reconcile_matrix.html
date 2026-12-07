@@ -1,0 +1,179 @@
+{% extends "core/base.html" %}
+{% load static %}
+{% block title %}Сверка проектов{% endblock %}
+{% block content %}
+
+<!-- Навигация (кнопки назад) -->
+<p style="display: flex; gap: 15px; margin-bottom: 16px;">
+    <a href="{% url 'ipr_detail' ipr.pk %}">← Вернуться в карточку ИПР</a>
+    <a href="{% url 'ipr_upload_list' ipr.pk %}" style="font-weight: bold; color: #0d6efd;">← Вернуться к списку форм</a>
+</p>
+
+<h1>Сверка проектов: {{ ipr.code }}</h1>
+
+{% if messages %}
+    {% for message in messages %}
+        <div style="padding: 10px; margin-bottom: 10px; background: #d1e7dd; color: #0f5132; border-radius: 4px;">
+            {{ message }}
+        </div>
+    {% endfor %}
+{% endif %}
+
+<!-- Панель инструментов и фильтров (как на странице форм) -->
+<form method="get" class="table-toolbar" id="filter-form" style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; margin: 16px 0;">
+    <div style="display: flex; gap: 12px; align-items: flex-start;">
+        <div style="display: flex; gap: 8px; margin: 0; align-items: center; flex-wrap: wrap;">
+            <!-- Поиск по проекту или иерархии -->
+            <input type="text" name="q" value="{{ filter_q }}" placeholder="Код проекта или иерархии..." style="width: 200px;">
+            
+            <!-- Фильтр по общему статусу -->
+            <select name="status">
+                <option value="">Все статусы</option>
+                <option value="OK" {% if filter_status == 'OK' %}selected{% endif %}>Без ошибок</option>
+                <option value="ERROR" {% if filter_status == 'ERROR' %}selected{% endif %}>С ошибками</option>
+            </select>
+
+            <!-- Поиск по тексту ошибки -->
+            <input type="text" name="error_q" value="{{ filter_error_q }}" placeholder="Текст ошибки..." style="width: 180px;">
+
+            <button type="submit" class="btn">Применить</button>
+            <a href="{% url 'project_reconciliation_matrix' ipr.pk %}" class="btn-link" style="white-space: nowrap;">Сбросить</a>
+        </div>
+    </div>
+
+    <div style="display: flex; gap: 8px; margin-left: auto;">
+        <button type="button" class="btn btn-secondary" data-tt-settings="reconcile-matrix" style="white-space: nowrap;">
+            <i class="bi bi-gear"></i> Настроить столбцы
+        </button>
+        <!-- Кнопка экспорта (пока без URL, добавим в следующем шаге) -->
+        <button type="button" class="btn" data-tt-export="reconcile-matrix" data-tt-export-url="{% url 'export_reconcile_matrix' ipr.pk %}" style="white-space: nowrap;">
+            <i class="bi bi-download"></i> Экспорт в Excel
+        </button>
+    </div>
+</form>
+
+{% if rows %}
+<table data-table-tools data-table-id="reconcile-matrix" style="width: 100%; border-collapse: collapse; font-size: 13px; text-align: center;">
+    <thead>
+        <tr style="background: #f4f6f8;">
+            <th data-col="project" data-label="Проект" data-sortable="project" style="padding: 8px; border: 1px solid #dee2e6; text-align: left;">Проект</th>
+            <th data-col="hier" data-label="Иерархия" data-sortable="hier" style="padding: 8px; border: 1px solid #dee2e6;">Иерархия</th>
+            <th data-col="status" data-label="Общий статус" data-sortable="status" style="padding: 8px; border: 1px solid #dee2e6;">Общий статус</th>
+            
+            {% for form in forms %}
+                <th data-col="form_{{ form.id }}" data-label="Форма {{ form.reg_form.form_number }}" data-sortable="form_{{ form.id }}" style="padding: 8px; border: 1px solid #dee2e6;">
+                    {% if form.reg_form.is_main %}
+                        <b>Форма {{ form.reg_form.form_number }}<br>(Осн)</b>
+                    {% else %}
+                        Форма {{ form.reg_form.form_number }}
+                    {% endif %}
+                </th>
+            {% endfor %}
+            <th data-col="notes" data-label="Примечание" data-sortable="notes" style="padding: 8px; border: 1px solid #dee2e6; text-align: left; width: 30%;">Примечание</th>
+        </tr>
+    </thead>
+
+    <tbody>
+        {% for row in rows %}
+        <tr>
+            <td data-col="project" style="padding: 8px; border: 1px solid #dee2e6; text-align: left;">{{ row.project_code }}</td>
+            <td data-col="hier" style="padding: 8px; border: 1px solid #dee2e6;">{{ row.hierarchy_code }}</td>
+            <td data-col="status" style="padding: 8px; border: 1px solid #dee2e6; font-weight: bold; {% if row.overall_status == 'OK' %}color: green;{% else %}color: red;{% endif %}">
+                {% if row.overall_status == 'OK' %}Без ошибок{% else %}Ошибка{% endif %}
+            </td>
+            
+            {% for cell in row.cells %}
+                <td data-col="form_{{ cell.form_id }}" style="padding: 8px; border: 1px solid #dee2e6; font-size: 20px; color: {{ cell.color }};">
+                    {% if cell.text %}<i class="bi {{ cell.text }}"></i>{% endif %}
+                </td>
+            {% endfor %}          
+
+
+            <td data-col="notes" style="padding: 8px; border: 1px solid #dee2e6; text-align: left; font-size: 12px; color: #666;">{{ row.error_notes }}</td>
+        </tr>
+        {% endfor %}
+    </tbody>
+
+</table>
+
+<!-- Блок пагинации -->
+<div style="display: flex; justify-content: space-between; align-items: center; margin-top: 20px; padding: 10px; background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px;">
+    
+    <div style="display: flex; gap: 20px; align-items: center;">
+        <span style="font-size: 14px; color: #555;">
+            Показано строк: {{ page_obj.start_index }} – {{ page_obj.end_index }} из {{ page_obj.paginator.count }}
+        </span>
+        
+        <!-- Выбор количества строк на странице -->
+        <form method="get" style="margin: 0; display: flex; align-items: center; gap: 8px;">
+            <!-- Сохраняем текущие фильтры и сортировку -->
+            {% for key, value in request.GET.items %}
+                {% if key != 'per_page' and key != 'page' %}
+                    <input type="hidden" name="{{ key }}" value="{{ value }}">
+                {% endif %}
+            {% endfor %}
+            
+            <label style="font-size: 14px; color: #555;">Строк на странице:</label>
+            <select name="per_page" onchange="confirmAll(this)" style="padding: 4px; border-radius: 4px; border: 1px solid #ccc;">
+                <option value="50" {% if current_per_page == '50' %}selected{% endif %}>50</option>
+                <option value="100" {% if current_per_page == '100' %}selected{% endif %}>100</option>
+                <option value="500" {% if current_per_page == '500' %}selected{% endif %}>500</option>
+                <option value="1000" {% if current_per_page == '1000' %}selected{% endif %}>1000</option>
+                <option value="all" {% if current_per_page == 'all' %}selected{% endif %}>Показать все</option>
+            </select>
+            <noscript><button type="submit" class="btn btn-sm">Применить</button></noscript>
+        </form>
+    </div>
+    
+    <!-- Кнопки навигации -->
+    <div style="display: flex; gap: 10px; align-items: center;">
+        {% if page_obj.has_previous %}
+            <a href="?page=1{% for key, value in request.GET.items %}{% if key != 'page' %}&{{ key }}={{ value }}{% endif %}{% endfor %}" class="btn btn-sm btn-secondary" style="text-decoration: none;">&laquo; Первая</a>
+            <a href="?page={{ page_obj.previous_page_number }}{% for key, value in request.GET.items %}{% if key != 'page' %}&{{ key }}={{ value }}{% endif %}{% endfor %}" class="btn btn-sm btn-secondary" style="text-decoration: none;">Назад</a>
+        {% else %}
+            <span class="btn btn-sm btn-secondary" style="opacity: 0.5; pointer-events: none;">&laquo; Первая</span>
+            <span class="btn btn-sm btn-secondary" style="opacity: 0.5; pointer-events: none;">Назад</span>
+        {% endif %}
+
+        <span style="font-size: 14px; font-weight: bold; margin: 0 10px;">
+            Страница {{ page_obj.number }} из {{ page_obj.paginator.num_pages }}
+        </span>
+
+        {% if page_obj.has_next %}
+            <a href="?page={{ page_obj.next_page_number }}{% for key, value in request.GET.items %}{% if key != 'page' %}&{{ key }}={{ value }}{% endif %}{% endfor %}" class="btn btn-sm btn-secondary" style="text-decoration: none;">Вперед</a>
+            <a href="?page={{ page_obj.paginator.num_pages }}{% for key, value in request.GET.items %}{% if key != 'page' %}&{{ key }}={{ value }}{% endif %}{% endfor %}" class="btn btn-sm btn-secondary" style="text-decoration: none;">Последняя &raquo;</a>
+        {% else %}
+            <span class="btn btn-sm btn-secondary" style="opacity: 0.5; pointer-events: none;">Вперед</span>
+            <span class="btn btn-sm btn-secondary" style="opacity: 0.5; pointer-events: none;">Последняя &raquo;</span>
+        {% endif %}
+    </div>
+</div>
+
+<!-- Скрипт для предупреждения -->
+<script>
+    function confirmAll(selectElement) {
+        if (selectElement.value === 'all') {
+            // Считаем примерное количество строк (берем общее из шаблона)
+            let totalRows = {{ page_obj.paginator.count }};
+            if (totalRows > 1000) {
+                if (confirm('ВНИМАНИЕ! Вы пытаетесь вывести ' + totalRows + ' строк за один раз. Это может сильно замедлить браузер или привести к его зависанию.\n\nДля работы с большими объемами данных используйте кнопку «Экспорт в Excel».\n\nВы уверены, что хотите продолжить?')) {
+                    selectElement.form.submit();
+                } else {
+                    // Возвращаем предыдущее значение (50)
+                    selectElement.value = '50';
+                }
+            } else {
+                selectElement.form.submit();
+            }
+        } else {
+            // Если выбрали обычное число - просто отправляем форму
+            selectElement.form.submit();
+        }
+    }
+</script>
+
+{% else %}
+<p>Данных для отображения нет.</p>
+{% endif %}
+<script src="{% static 'js/table_tools.js' %}"></script>
+{% endblock %}

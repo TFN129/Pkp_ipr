@@ -24,7 +24,9 @@ urlpatterns = [
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/create-projects/', views.create_projects_for_form, name='create_projects_for_form'),
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/delete/', views.delete_uploaded_file, name='delete_uploaded_file'),
     path('ipr/<int:ipr_pk>/upload/<int:form_id>/<str:year>/', views.upload_form_file, name='upload_form_file'),
-
+    ## вкладка для проверки форм
+    path('ipr/<int:ipr_pk>/reconcile/matrix/', views.project_reconciliation_matrix, name='project_reconciliation_matrix'),
+    path('ipr/<int:ipr_pk>/reconcile/export/', views.export_reconcile_matrix, name='export_reconcile_matrix'),   
     # Версии проектов
     path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
     path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
