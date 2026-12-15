@@ -38,6 +38,7 @@ MIDDLEWARE = [
     'django.middleware.csrf.CsrfViewMiddleware',
     'django.contrib.auth.middleware.AuthenticationMiddleware',
     'django.contrib.messages.middleware.MessageMiddleware',
+    'core.middleware.LoginRequiredMiddleware', 
 ]
 
 ROOT_URLCONF = 'pkp_ipr.urls'
@@ -66,7 +67,7 @@ DATABASES = {
         'NAME': DATA_DIR / 'db.sqlite3',
         'OPTIONS': {
             'init_command': 'PRAGMA journal_mode=WAL; PRAGMA synchronous=OFF;',
-            'timeout': 20,
+            'timeout': 60,
         },
     }
 }
@@ -80,3 +81,7 @@ STATIC_URL = 'static/'
 STATICFILES_DIRS = [BASE_DIR / 'static']
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+LOGIN_REDIRECT_URL = 'home'      # Куда перенаправлять после входа
+LOGOUT_REDIRECT_URL = 'login'    # Куда перенаправлять после выхода
+LOGIN_URL = 'login'              # Куда перенаправлять, если не авторизован

@@ -14,19 +14,23 @@ urlpatterns = [
     path('ipr/<int:pk>/edit/', views.ipr_edit, name='ipr_edit'),
     path('ipr/<int:pk>/delete/', views.ipr_delete, name='ipr_delete'),
     path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
+    path('ipr/<int:ipr_pk>/regenerate-forms/', views.regenerate_forms, name='regenerate_forms'),
+    path('profile/', views.profile_view, name='profile'),
     
-    ## Загрузка и интерпретация
+    # Загрузка и интерпретация
     path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
-    path('ipr/<int:pk>/upload/export/', views.ipr_upload_export, name='ipr_upload_export'), # <-- НОВАЯ СТРОКА 
-    # path('ipr/<int:ipr_pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
+    path('ipr/<int:pk>/upload/export/', views.ipr_upload_export, name='ipr_upload_export'),
     path('ipr/<int:ipr_pk>/interpret/<int:upload_id>/', views.interpret_form, name='interpret_form'),
     path('ipr/<int:ipr_pk>/reconcile/', views.reconcile_projects, name='reconcile_projects'),    
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/create-projects/', views.create_projects_for_form, name='create_projects_for_form'),
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/delete/', views.delete_uploaded_file, name='delete_uploaded_file'),
+    path('ipr/<int:ipr_pk>/clear-all/', views.clear_all_data, name='clear_all_data'),
     path('ipr/<int:ipr_pk>/upload/<int:form_id>/<str:year>/', views.upload_form_file, name='upload_form_file'),
-    ## вкладка для проверки форм
+    
+    # Вкладка для проверки форм
     path('ipr/<int:ipr_pk>/reconcile/matrix/', views.project_reconciliation_matrix, name='project_reconciliation_matrix'),
     path('ipr/<int:ipr_pk>/reconcile/export/', views.export_reconcile_matrix, name='export_reconcile_matrix'),   
+    
     # Версии проектов
     path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
     path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
@@ -36,4 +40,8 @@ urlpatterns = [
     
     # Служебные
     path('shutdown/', views.shutdown_app, name='shutdown_app'),
+
+    # Уведомления
+    path('api/notifications/', views.api_get_notifications, name='api_notifications'),
+    path('api/notifications/mark-read/', views.api_mark_notifications_read, name='api_notifications_mark_read'),
 ]

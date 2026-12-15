@@ -1,5 +1,5 @@
 from django.db import models
-
+from django.contrib.auth.models import User
 
 class TSO(models.Model):
     short_name = models.CharField(max_length=50, verbose_name="Краткое наименование")
@@ -42,6 +42,11 @@ class Status(models.Model):
         default=True, 
         verbose_name="Перегенерация перечня форм",
         help_text="Если стоит галочка, при открытии вкладки перечень форм будет пересобираться по актуальным настройкам справочника."
+    )
+    allows_project_actions = models.BooleanField(
+        default=True, 
+        verbose_name="Разрешает действия с проектами",
+        help_text="Если снять галочку, нельзя будет загружать формы, создавать/удалять проекты и очищать данные. Интерпретация останется доступной."
     )
 
     class Meta:
@@ -202,6 +207,8 @@ class IPRVersion(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
+    is_processing_projects = models.BooleanField(default=False, verbose_name="Идет обработка проектов")
+
     class Meta:
         verbose_name = "Версия ИПР"
         verbose_name_plural = "Версии ИПР"
@@ -247,6 +254,8 @@ class IPRVersion(models.Model):
         return self.code or f"ИПР {self.tso} {self.year_disclosure} (v{self.version_number})"
 
     is_reconciling = models.BooleanField(default=False, verbose_name="Идет расчет сверки")
+    is_clearing = models.BooleanField(default=False, verbose_name="Идет очистка данных")
+
 
 class Project(models.Model):
     """Мастер-справочник проектов ТСО (сквозной, не привязан к версии ИПР)."""
@@ -381,6 +390,7 @@ class UploadedForm(models.Model):
         verbose_name="Исключена из настроек",
         help_text="Ставится автоматически, если форма загружена, но в справочнике стала неактивной"
     )
+    temp_file_path = models.CharField(max_length=500, blank=True, verbose_name="Путь к временному файлу")
 
     def __str__(self):
         form_name = self.reg_form.name if self.reg_form else "Без формы"
@@ -391,7 +401,16 @@ class UploadedForm(models.Model):
     class Meta:
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
-        unique_together = ['ipr_version', 'reg_form', 'form_year'] # Должен быть form_year, а не disclosure_year
+        unique_together = ['ipr_version', 'reg_form', 'form_year']
+        
+        # НОВОЕ: Защита от дублей для форм без года (NULL)
+        constraints = [
+            models.UniqueConstraint(
+                fields=['ipr_version', 'reg_form'],
+                condition=models.Q(form_year__isnull=True),
+                name='unique_form_without_year'
+            )
+        ]
 
 # <-- НОВОЕ: Поля для прогресс-бара
     progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
@@ -500,3 +519,18 @@ class ReconciliationResult(models.Model):
 
     def __str__(self):
         return f"Сверка: {self.project.project_code} (иер: {self.hierarchy_code})"        
+
+class Notification(models.Model):
+    """Адресное уведомление пользователя."""
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications', verbose_name="Пользователь")
+    message = models.TextField(verbose_name="Текст уведомления")
+    created_at = models.DateTimeField(auto_now_add=True, verbose_name="Дата создания")
+    is_read = models.BooleanField(default=False, verbose_name="Прочитано")
+
+    class Meta:
+        verbose_name = "Уведомление"
+        verbose_name_plural = "Уведомления"
+        ordering = ['-created_at']
+
+    def __str__(self):
+        return f"{self.user.username}: {self.message[:50]}"

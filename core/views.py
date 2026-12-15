@@ -1,12 +1,22 @@
 import os
 import threading
+
+# Глобальная блокировка для записи в БД (чтобы SQLite не падала)
+db_write_lock = threading.Lock()
+
 import time
 import openpyxl
 import json
 import urllib.parse
+import tempfile
+
+# Глобальная блокировка для записи в БД (чтобы SQLite не падала)
+db_write_lock = threading.Lock()
 
 from io import BytesIO
 from urllib.parse import quote
+
+from django.contrib.auth.decorators import login_required
 
 from django.db import connections
 from django.shortcuts import render, redirect, get_object_or_404
@@ -30,11 +40,14 @@ from .models import (
     TSO, SubjectRF, Status, RegForm, HierarchyNode,
     IPRVersion, Project, ProjectVersion,
     UploadedForm, UploadedFormRawData,
-    InterpretedData, UnifiedProjectData,  # <--- Добавили эти три
-    ProjectFormLink, ReconciliationResult
+    InterpretedData, UnifiedProjectData,
+    ProjectFormLink, ReconciliationResult,
+    Notification,
 )
 
-from .forms import IPRVersionForm, ProjectVersionForm
+
+from .forms import IPRVersionForm, ProjectVersionForm,  UserProfileForm
+
 
 # ---------- Справочники ----------
 
@@ -198,6 +211,7 @@ def ipr_create(request):
         form = IPRVersionForm(request.POST)
         if form.is_valid():
             obj = form.save()
+            generate_forms_for_ipr(obj)  # <--- ДОБАВИТЬ
             messages.success(request, f'Создана версия ИПР: {obj.code}')
             return redirect('ipr_detail', pk=obj.pk)
     else:
@@ -329,11 +343,35 @@ def generate_forms_for_ipr(ipr_version):
             reg_form.form_year, ipr_version.year_start, ipr_version.year_end, ipr_version.year_disclosure
         )
         for f_year in form_years:
-            UploadedForm.objects.get_or_create(
-                ipr_version=ipr_version, reg_form=reg_form, form_year=f_year, 
-                defaults={'status': 'pending', 'is_excluded': False}
+            # Ищем существующие записи
+            qs = UploadedForm.objects.filter(
+                ipr_version=ipr_version, 
+                reg_form=reg_form, 
+                form_year=f_year
             )
             
+            if qs.exists():
+                # Берем первую запись
+                obj = qs.first()
+                if obj.is_excluded:
+                    obj.is_excluded = False
+                    obj.save()
+                
+                # Если есть дубликаты (больше 1), удаляем лишние
+                if qs.count() > 1:
+                    for dup in qs[1:]:
+                        dup.delete()
+            else:
+                # Создаем новую
+                UploadedForm.objects.create(
+                    ipr_version=ipr_version, 
+                    reg_form=reg_form, 
+                    form_year=f_year, 
+                    status='pending', 
+                    is_excluded=False
+                )
+
+
     # 2. ЖЕСТКАЯ ОЧИСТКА: Проходим по всем записям этой ИПР
     all_uploaded = UploadedForm.objects.filter(ipr_version=ipr_version)
     
@@ -352,6 +390,36 @@ def generate_forms_for_ipr(ipr_version):
             if uf.is_excluded:
                 uf.is_excluded = False
                 uf.save()
+
+def check_forms_consistency(ipr_version):
+    """Проверяет, соответствует ли текущий список форм настройкам справочника."""
+    # Если статус запрещает перегенерацию, то мы не проверяем отличия (считаем, что всё ок)
+    if ipr_version.status and not ipr_version.status.regenerate_forms:
+        return False
+
+    # 1. Проверяем, все ли активные формы из справочника есть в списке
+    active_forms = RegForm.objects.filter(is_active=True)
+    for reg_form in active_forms:
+        form_years = parse_form_years(
+            reg_form.form_year, ipr_version.year_start, ipr_version.year_end, ipr_version.year_disclosure
+        )
+        for f_year in form_years:
+            if not UploadedForm.objects.filter(
+                ipr_version=ipr_version, 
+                reg_form=reg_form, 
+                form_year=f_year
+            ).exists():
+                return True  # Нашли форму, которой нет в списке
+
+    # 2. Проверяем, нет ли в списке лишних (неактивных) форм
+    all_uploaded = UploadedForm.objects.filter(ipr_version=ipr_version)
+    for uf in all_uploaded:
+        if not uf.reg_form.is_active and not uf.is_excluded:
+            return True  # Нашли форму, которая стала неактивной, но не помечена
+
+    # 3. (Опционально) Можно проверить лишние годы, но пока ограничимся этим.
+    
+    return False  # Отличий не найдено
 
 def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
     """Вспомогательная функция: превращает строку 'ALL,-1' в список конкретных годов."""
@@ -398,8 +466,19 @@ UPLOAD_EXPORT_COLUMNS = {
 
 def ipr_upload_list(request, pk):
     ipr = get_object_or_404(IPRVersion, pk=pk)
-    generate_forms_for_ipr(ipr)
     
+    # Убрали автогенерацию! Теперь только проверяем отличия.
+    has_form_differences = check_forms_consistency(ipr)
+    
+    # ... дальше идет твой код с qs = UploadedForm.objects... (фильтры, сортировка) ...
+    
+    ctx = {
+        # ... твои текущие поля ...
+        'has_form_differences': has_form_differences, # <--- ДОБАВИТЬ
+    }
+
+    # ... дальше идет твой код с qs = UploadedForm.objects...
+
     from django.db.models.functions import Cast
     from django.db.models import FloatField, Q
     
@@ -447,6 +526,7 @@ def ipr_upload_list(request, pk):
         'form_types': RegForm.FORM_TYPE_CHOICES,
         'sort_key': sort_key,
         'sort_dir': sort_dir,
+        'has_form_differences': has_form_differences, 
     }
     
     # Проверяем, есть ли уже сохраненные результаты сверки для этой ИПР
@@ -518,6 +598,21 @@ def ipr_upload_export(request, pk):
     
     wb.save(response)
     return response
+
+def regenerate_forms(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    
+    if ipr.status and not ipr.status.allows_project_actions:
+        messages.error(request, 'Текущий статус ИПР запрещает перегенерацию форм.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    if ipr.status and not ipr.status.regenerate_forms:
+        messages.error(request, 'Текущий статус ИПР запрещает перегенерацию форм.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    generate_forms_for_ipr(ipr)
+    messages.success(request, 'Перечень форм успешно актуализирован.')
+    return redirect('ipr_upload_list', pk=ipr.pk)
 
 # ---------- Версии проектов ----------
 
@@ -704,14 +799,47 @@ def project_delete(request, ipr_pk, pk):
 from django.db import connections
 
 def shutdown_app(request):
-    """Безопасное завершение работы сервера."""
+    """Безопасное завершение работы сервера с проверкой активных процессов."""
     
+    # 1. Проверка прав (только админ)
+    if not request.user.is_authenticated or not request.user.is_staff:
+        messages.error(request, 'У вас нет прав на завершение работы программы.')
+        return redirect('home')
+
+    # 2. Проверка активных фоновых процессов в ИПР
+    active_ipr = IPRVersion.objects.filter(
+        Q(is_clearing=True) | Q(is_processing_projects=True) | Q(is_reconciling=True)
+    )
+    
+    # 3. Проверка активных процессов в формах
+    active_forms = UploadedForm.objects.filter(
+        status__in=['loading', 'creating_projects', 'deleting']
+    ).select_related('ipr_version', 'reg_form')
+
+    # 4. Если что-то найдено — блокируем завершение
+    if active_ipr.exists() or active_forms.exists():
+        error_msg = "⛔ Нельзя завершить работу: выполняются фоновые процессы.\n\n"
+        
+        for ipr in active_ipr:
+            if ipr.is_reconciling:
+                error_msg += f"- ИПР {ipr.code}: идет расчет сверки\n"
+            if ipr.is_processing_projects:
+                error_msg += f"- ИПР {ipr.code}: создаются/удаляются проекты\n"
+            if ipr.is_clearing:
+                error_msg += f"- ИПР {ipr.code}: идет очистка данных\n"
+                
+        for form in active_forms:
+            error_msg += f"- Форма {form.reg_form.name} (ИПР {form.ipr_version.code}): {form.get_status_display()}\n"
+            
+        error_msg += "\nДождитесь завершения операций и попробуйте снова."
+        messages.error(request, error_msg)
+        return redirect(request.META.get('HTTP_REFERER', 'home'))
+
+    # 5. Если процессов нет — запускаем завершение
     def kill_server():
         time.sleep(1.5) 
         print("Завершение работы приложения...")
-        # 1. Корректно закрываем соединения с БД
         connections.close_all()
-        # 2. Завершаем процесс
         os._exit(0) 
         
     threading.Thread(target=kill_server, daemon=True).start()
@@ -720,116 +848,162 @@ def shutdown_app(request):
 def upload_form_file(request, ipr_pk, form_id, year):
     if request.method == 'POST' and request.FILES.get('file'):
         ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+        
+        # ПРОВЕРКА СТАТУСА
+        if ipr.status and not ipr.status.allows_project_actions:
+            messages.error(request, 'Текущий статус ИПР запрещает загрузку файлов.')
+            return redirect('ipr_upload_list', pk=ipr_pk)
+            
         form = get_object_or_404(RegForm, pk=form_id)
         file = request.FILES['file']
         
-        # 1. Обрабатываем параметр года (если пришел '0' или пусто, значит год не задан)
         form_year_val = None if year in ['0', 'None', ''] else int(year)
         
-        try:
-            import openpyxl, re
-            wb = openpyxl.load_workbook(file, data_only=True)
-            sheet = wb.active
-            raw_data = []
-            for row in sheet.iter_rows(values_only=True):
-                clean_row = [str(cell) if cell is not None else "" for cell in row]
-                raw_data.append(clean_row)
-            
-            def clean_text(text):
-                text = str(text).lower()
-                text = re.sub(r'[«»"\'()]', '', text)
-                text = re.sub(r'\s+', ' ', text)
-                return text.strip()
-
-            expected_tso = clean_text(ipr.tso.full_name)
-            expected_form_name = clean_text(form.name) 
-            found_tso = False
-            found_year_disclosure = False
-            found_form_name = False
-            found_form_year = False if form_year_val else True # Если год формы не задан, проверка не нужна
-            
-            # Объединяем весь верх файла для проверок
-            header_text = ""
-            for check_row in raw_data[:30]:
-                row_text = " ".join([str(c) for c in check_row if c])
-                header_text += clean_text(row_text) + " "
-            
-            # Проверка 1: ТСО
-            if "инвестиционная программа" in header_text and expected_tso in header_text:
-                found_tso = True
-                
-            # Проверка 2: Год раскрытия ИПР
-            match_disclosure = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', header_text)
-            if match_disclosure and match_disclosure.group(1) == str(ipr.year_disclosure):
-                found_year_disclosure = True
-                
-            # Проверка 3: Название формы
-            if expected_form_name.split('.')[0].strip() in header_text:
-                found_form_name = True
-                
-            # Проверка 4: Год формы (если он задан)
-            if form_year_val:
-                match_form_year = re.search(r'на\s+(\d{4})\s+год', header_text)
-                if match_form_year and match_form_year.group(1) == str(form_year_val):
-                    found_form_year = True
-            
-            if not found_tso: raise ValueError("Название организации не совпадает с карточкой ИПР.")
-            if not found_year_disclosure: raise ValueError(f"Не найден или не совпадает 'Год раскрытия информации: {ipr.year_disclosure}'.")
-            if not found_form_name: raise ValueError(f"Не найдено название формы '{form.name}'.")
-            if not found_form_year: raise ValueError(f"Не найден год формы 'на {form_year_val} год'.")
-            
-            # СЧИТЫВАЕМ ПРОЕКТЫ
-            projects_count = 0
-            header_idx = -1
-            code_col = -1
-            name_col = -1
-            
-            for i, row in enumerate(raw_data):
-                row_str = [str(c).lower().strip() for c in row]
-                if any('идентификатор' in c for c in row_str):
-                    header_idx = i
-                    for j, c in enumerate(row_str):
-                        if 'идентификатор' in c: code_col = j
-                        if 'наименование' in c and name_col == -1: name_col = j
-                    break
-                    
-            if header_idx != -1 and code_col != -1:
-                for row in raw_data[header_idx + 1:]:
-                    if not row or len(row) <= code_col: continue
-                    code = str(row[code_col]).strip()
-                    name = str(row[name_col]).strip() if name_col != -1 else ""
-                    if not code or code.lower() in ['нд', '', 'none', 'г']: continue
-                    if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3': continue
-                    if code.isdigit() and name.isdigit(): continue
-                    projects_count += 1
-
-            # СОХРАНЯЕМ МЕТАДАННЫЕ (легкая таблица)
+        # 1. Сохраняем файл во временную папку
+        temp_file = tempfile.NamedTemporaryFile(delete=False, suffix='.xlsx')
+        for chunk in file.chunks():
+            temp_file.write(chunk)
+        temp_file.close()
+        
+        # 2. Создаем или обновляем запись формы со статусом "loading"
+        with db_write_lock:
             form_obj, _ = UploadedForm.objects.update_or_create(
                 ipr_version=ipr, 
                 reg_form=form, 
                 form_year=form_year_val,
                 defaults={
-                    'file_name': file.name, 
-                    'status': 'success', 
+                    'file_name': file.name,
+                    'status': 'loading',
                     'error_log': '',
-                    'progress_total': projects_count, 
-                    'raw_row_count': len(raw_data),
-                    'is_excluded': False 
+                    'progress_total': 0,
+                    'raw_row_count': 0,
+                    'is_excluded': False,
+                    'temp_file_path': temp_file.name
                 }
             )
-            
-            # СОХРАНЯЕМ ТЯЖЕЛЫЕ ДАННЫЕ (отдельная таблица)
-            UploadedFormRawData.objects.update_or_create(
-                uploaded_form=form_obj,
-                defaults={'data': raw_data}
-            )            
-
-            messages.success(request, f'Файл "{file.name}" загружен. Проверки пройдены. Найдено проектов: {projects_count}.')
-            
-        except Exception as e:
-            messages.error(request, f'Ошибка загрузки: {e}')
-            
+        
+        # 3. Запускаем фоновый поток
+        t = threading.Thread(target=_process_uploaded_file, args=(form_obj.pk, request.user.id))
+        t.daemon = True
+        t.start()
+        
+        messages.info(request, f'Файл "{file.name}" загружен. Идет обработка в фоновом режиме...')
+    
     return redirect('ipr_upload_list', pk=ipr_pk)
+
+def _process_uploaded_file(upload_id, user_id=None):
+    """Фоновая обработка загруженного файла."""
+    try:
+        upload = UploadedForm.objects.get(pk=upload_id)
+        ipr = upload.ipr_version
+        form = upload.reg_form
+        
+        # Читаем файл из временного пути
+        import openpyxl, re
+        wb = openpyxl.load_workbook(upload.temp_file_path, data_only=True)
+        sheet = wb.active
+        raw_data = []
+        for row in sheet.iter_rows(values_only=True):
+            clean_row = [str(cell) if cell is not None else "" for cell in row]
+            raw_data.append(clean_row)
+        
+        def clean_text(text):
+            text = str(text).lower()
+            text = re.sub(r'[«»"\'()]', '', text)
+            text = re.sub(r'\s+', ' ', text)
+            return text.strip()
+
+        expected_tso = clean_text(ipr.tso.full_name)
+        expected_form_name = clean_text(form.name) 
+        found_tso = False
+        found_year_disclosure = False
+        found_form_name = False
+        found_form_year = False if upload.form_year else True
+        
+        header_text = ""
+        for check_row in raw_data[:30]:
+            row_text = " ".join([str(c) for c in check_row if c])
+            header_text += clean_text(row_text) + " "
+        
+        if "инвестиционная программа" in header_text and expected_tso in header_text:
+            found_tso = True
+            
+        match_disclosure = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', header_text)
+        if match_disclosure and match_disclosure.group(1) == str(ipr.year_disclosure):
+            found_year_disclosure = True
+            
+        if expected_form_name.split('.')[0].strip() in header_text:
+            found_form_name = True
+            
+        if upload.form_year:
+            match_form_year = re.search(r'на\s+(\d{4})\s+год', header_text)
+            if match_form_year and match_form_year.group(1) == str(upload.form_year):
+                found_form_year = True
+        
+        if not found_tso: raise ValueError("Название организации не совпадает с карточкой ИПР.")
+        if not found_year_disclosure: raise ValueError(f"Не найден или не совпадает 'Год раскрытия информации: {ipr.year_disclosure}'.")
+        if not found_form_name: raise ValueError(f"Не найдено название формы '{form.name}'.")
+        if not found_form_year: raise ValueError(f"Не найден год формы 'на {upload.form_year} год'.")
+        
+        # Считываем проекты
+        projects_count = 0
+        header_idx = -1
+        code_col = -1
+        name_col = -1
+        
+        for i, row in enumerate(raw_data):
+            row_str = [str(c).lower().strip() for c in row]
+            if any('идентификатор' in c for c in row_str):
+                header_idx = i
+                for j, c in enumerate(row_str):
+                    if 'идентификатор' in c: code_col = j
+                    if 'наименование' in c and name_col == -1: name_col = j
+                break
+                
+        if header_idx != -1 and code_col != -1:
+            for row in raw_data[header_idx + 1:]:
+                if not row or len(row) <= code_col: continue
+                code = str(row[code_col]).strip()
+                name = str(row[name_col]).strip() if name_col != -1 else ""
+                if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+                if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3': continue
+                if code.isdigit() and name.isdigit(): continue
+                projects_count += 1
+
+        # Сохраняем результаты (под блокировкой)
+        with db_write_lock:
+            upload.status = 'success'
+            upload.progress_total = projects_count
+            upload.raw_row_count = len(raw_data)
+            
+            temp_path = upload.temp_file_path
+            upload.temp_file_path = '' 
+            upload.save()
+            
+            UploadedFormRawData.objects.update_or_create(
+                uploaded_form=upload,
+                defaults={'data': raw_data}
+            )
+        
+        # Удаляем временный файл (вне блокировки, так как это работа с диском)
+        if temp_path and os.path.exists(temp_path):
+            os.remove(temp_path)
+        
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Форма «{upload.file_name}» успешно загружена.")
+            
+    except Exception as e:
+        with db_write_lock:
+            upload = UploadedForm.objects.get(pk=upload_id)
+            upload.status = 'error'
+            upload.error_log = str(e)
+            upload.temp_file_path = ''
+            upload.save()
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Ошибка загрузки формы: {e}")
+    finally:
+        from django.db import connection
+        connection.close()
 
 
 def interpret_form(request, ipr_pk, upload_id):
@@ -930,25 +1104,50 @@ def interpret_form(request, ipr_pk, upload_id):
     return redirect('ipr_upload_list', pk=ipr.pk)
 
 def create_projects_for_form(request, ipr_pk, upload_id):
-    """Создает проекты и версии из загруженной формы с оптимизацией БД."""
     ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    
+    if ipr.status and not ipr.status.allows_project_actions:
+        messages.error(request, 'Текущий статус ИПР запрещает создание проектов.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
     upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version=ipr)
     
+    if ipr.is_processing_projects or ipr.is_reconciling:
+        messages.warning(request, 'Дождитесь завершения текущей операции с проектами.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
     if upload.status == 'error':
         messages.error(request, 'Форма содержит ошибки. Удалите её.')
         return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    # Ставим флаг и промежуточный статус формы
+    ipr.is_processing_projects = True
+    upload.status = 'creating_projects'
+    ipr.save()
+    upload.save()
+    
+    # Запускаем поток
+    t = threading.Thread(target=_do_create_projects_in_thread, args=(ipr_pk, upload_id, request.user.id))
+    t.daemon = True
+    t.start()
+    
+    messages.info(request, 'Запущено создание проектов в фоновом режиме.')
+    return redirect('ipr_upload_list', pk=ipr.pk)
 
+def _do_create_projects_in_thread(ipr_pk, upload_id, user_id=None):    
+    """Внутренняя функция создания проектов (без request)."""
     try:
-        # Получаем тяжелые данные из связанной таблицы
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        upload = UploadedForm.objects.get(pk=upload_id)
+        
         try:
             raw_data = upload.rawdata.data
         except UploadedFormRawData.DoesNotExist:
-            raise ValueError("Для этой формы не найдены сырые данные. Удалите её и загрузите заново.")
+            raise ValueError("Для этой формы не найдены сырые данные.")
 
         header_row_index = -1
         col_indices = {'code': -1, 'name': -1, 'stage': -1, 'year_start': -1, 'year_end': -1, 'hier': -1}
         
-        # 1. Ищем шапку
         for i, row in enumerate(raw_data):
             row_str = [str(cell).lower().strip() for cell in row]
             if any('идентификатор' in cell for cell in row_str):
@@ -963,9 +1162,8 @@ def create_projects_for_form(request, ipr_pk, upload_id):
                 break
         
         if header_row_index == -1:
-            raise ValueError("Не удалось найти строку с заголовками (идентификатор проекта).")
+            raise ValueError("Не удалось найти строку с заголовками.")
 
-        # 2. Собираем коды для проверки на дубли
         project_codes = []
         for row in raw_data[header_row_index + 1:]:
             if not row or len(row) <= col_indices['code']: continue
@@ -974,23 +1172,18 @@ def create_projects_for_form(request, ipr_pk, upload_id):
             if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
             project_codes.append(code)
 
-        # 3. Проверка на дубли
         duplicates = set([x for x in project_codes if project_codes.count(x) > 1])
         if duplicates:
-            raise ValueError(f"Найдены дубли проектов в форме: {', '.join(list(duplicates)[:5])}... Создание отменено.")
+            raise ValueError(f"Найдены дубли проектов: {', '.join(list(duplicates)[:5])}...")
 
         if upload.reg_form.form_type != 'no_projects' and len(project_codes) == 0:
-            raise ValueError("Форма данного типа должна содержать проекты, но их не найдено.")
+            raise ValueError("Форма должна содержать проекты, но их не найдено.")
 
-        # 4. ОПТИМИЗАЦИЯ: Готовим данные для bulk_create
-        # Загружаем существующие проекты в память (словарь по коду)
         existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
-        
         new_projects = []
         new_project_versions = []
         links_to_create = []
         
-        # Сначала создадим/найдем все мастер-проекты
         for row in raw_data[header_row_index + 1:]:
             if not row or len(row) <= max(col_indices.values()): continue
             code = str(row[col_indices['code']]).strip()
@@ -1000,15 +1193,12 @@ def create_projects_for_form(request, ipr_pk, upload_id):
             if code not in existing_projects:
                 new_project = Project(tso=ipr.tso, subject_rf=ipr.subject_rf, project_code=code)
                 new_projects.append(new_project)
-                existing_projects[code] = new_project # Кладем в словарь, чтобы не дублировать
+                existing_projects[code] = new_project
         
-        # Сохраняем новые проекты одной пачкой
         if new_projects:
             Project.objects.bulk_create(new_projects, ignore_conflicts=True)
-            # Перезапрашиваем из БД, чтобы получить ID
             existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
 
-        # Теперь собираем версии проектов
         existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
         
         for row in raw_data[header_row_index + 1:]:
@@ -1026,10 +1216,8 @@ def create_projects_for_form(request, ipr_pk, upload_id):
         
         if new_project_versions:
             ProjectVersion.objects.bulk_create(new_project_versions, ignore_conflicts=True)
-            # Перезапрашиваем
             existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
 
-        # Наконец, создаем связи ProjectFormLink
         for row in raw_data[header_row_index + 1:]:
             if not row or len(row) <= max(col_indices.values()): continue
             code = str(row[col_indices['code']]).strip()
@@ -1052,93 +1240,244 @@ def create_projects_for_form(request, ipr_pk, upload_id):
         if links_to_create:
             ProjectFormLink.objects.bulk_create(links_to_create, ignore_conflicts=True)
 
-        # СБРОС РЕЗУЛЬТАТОВ СВЕРКИ
         ReconciliationResult.objects.filter(ipr_version=ipr).delete()
         ipr.reconciliation_status = 'NOT_RUN'
-        ipr.save()
-              
+        
         upload.status = 'projects_created'
         upload.save()
+        ipr.is_processing_projects = False
+        ipr.save()
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Проекты по форме успешно созданы (ИПР {ipr.code}).")        
 
-        messages.success(request, f'Проекты успешно созданы. Обработано проектов: {len(project_codes)}.')
-        
     except Exception as e:
+        upload = UploadedForm.objects.get(pk=upload_id)
         upload.status = 'error'
         upload.error_log = str(e)
         upload.save()
-        messages.error(request, f'Ошибка создания проектов: {e}')
+        
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_processing_projects = False
+        ipr.save()
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Ошибка создания проектов (ИПР {ipr.code}): {e}")
 
-    return redirect('ipr_upload_list', pk=ipr.pk)
+        print(f"Ошибка в фоновом создании проектов: {e}")
+    finally:
+        from django.db import connection
+        connection.close()
 
 def delete_uploaded_file(request, ipr_pk, upload_id):
-    """Удаляет загруженный файл и запускает быстрый сборщик мусора."""
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
+    
+    if ipr.status and not ipr.status.allows_project_actions:
+        messages.error(request, 'Текущий статус ИПР запрещает удаление данных.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
     upload = get_object_or_404(UploadedForm, pk=upload_id, ipr_version_id=ipr_pk)
+    
+    if ipr.is_processing_projects or ipr.is_reconciling:
+        messages.warning(request, 'Дождитесь завершения текущей операции с проектами.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
     file_name = upload.file_name
-    
-    # Шаг 1. Удаляем саму форму (связи ProjectFormLink удалятся автоматически)
-    upload.delete()
-
-    # СБРОС РЕЗУЛЬТАТОВ СВЕРКИ
-    ReconciliationResult.objects.filter(ipr_version_id=ipr_pk).delete()
-    ipr = IPRVersion.objects.get(pk=ipr_pk)
-    ipr.reconciliation_status = 'NOT_RUN'
+    ipr.is_processing_projects = True
+    upload.status = 'deleting'
     ipr.save()
+    upload.save()
     
-    # Шаг 2. Находим все "осиротевшие" версии проектов (у которых больше нет связей с формами)
-    orphan_versions_qs = ProjectVersion.objects.filter(
-        ipr_version_id=ipr_pk,
-        form_links__isnull=True
-    )
+    t = threading.Thread(target=_do_delete_form_in_thread, args=(ipr_pk, upload_id, file_name, request.user.id))
+    t.daemon = True
+    t.start()
     
-    # Запоминаем ID проектов, которые могут стать сиротами, ДО удаления версий
-    affected_project_ids = list(orphan_versions_qs.values_list('project_id', flat=True))
+    messages.info(request, f'Запущено удаление формы "{file_name}" в фоновом режиме.')
+    return redirect('ipr_upload_list', pk=ipr.pk)
+
+def clear_all_data(request, ipr_pk):
+    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
     
-    # Шаг 3. Пакетно удаляем осиротевшие версии
-    deleted_versions_count = orphan_versions_qs.count()
-    if deleted_versions_count > 0:
-        orphan_versions_qs.delete()
-    
-    # Шаг 4. Находим мастер-проекты, у которых вообще не осталось версий, и пакетно удаляем их
-    deleted_projects_count = 0
-    if affected_project_ids:
-        # Берем только те проекты, у которых версий больше нет
-        orphan_projects_qs = Project.objects.filter(
-            id__in=affected_project_ids, 
-            versions__isnull=True
+    if ipr.status and not ipr.status.allows_project_actions:
+        messages.error(request, 'Текущий статус ИПР запрещает очистку данных.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    if ipr.is_processing_projects or ipr.is_reconciling or ipr.is_clearing:
+        messages.warning(request, 'Дождитесь завершения текущих операций перед очисткой.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    ipr.is_clearing = True
+    ipr.save()
+
+    t = threading.Thread(target=_do_clear_all_in_thread, args=(ipr_pk, request.user.id))
+    t.daemon = True
+    t.start()
+
+    messages.info(request, 'Запущена очистка данных в фоновом режиме. Вы можете продолжать работу на других вкладках.')
+    return redirect('ipr_upload_list', pk=ipr.pk)
+
+def _do_clear_all_in_thread(ipr_pk, user_id=None):
+    """Фоновая очистка данных."""
+    try:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        
+        # 1. Удаляем результаты сверки
+        ReconciliationResult.objects.filter(ipr_version=ipr).delete()
+        
+        # 2. Удаляем все тяжелые данные форм (JSON)
+        UploadedFormRawData.objects.filter(uploaded_form__ipr_version=ipr).delete()
+        
+        # 3. Удаляем все связи с проектами для этой ИПР
+        ProjectFormLink.objects.filter(uploaded_form__ipr_version=ipr).delete()
+        
+        # 4. Обнуляем все формы (оставляем строки, но сбрасываем статусы)
+        UploadedForm.objects.filter(ipr_version=ipr).update(
+            status='pending',
+            file_name='',
+            progress_total=0,
+            raw_row_count=0,
+            error_log='',
+            temp_file_path='',
+            is_excluded=False
         )
-        deleted_projects_count = orphan_projects_qs.count()
-        if deleted_projects_count > 0:
-            orphan_projects_qs.delete()
+        
+        # 5. Удаляем "осиротевшие" версии проектов
+        orphan_versions_qs = ProjectVersion.objects.filter(
+            ipr_version=ipr,
+            form_links__isnull=True
+        )
+        affected_project_ids = list(orphan_versions_qs.values_list('project_id', flat=True))
+        
+        if orphan_versions_qs.exists():
+            orphan_versions_qs.delete()
             
-    messages.success(request, f'Файл "{file_name}" удален. Очищено "осиротевших" версий: {deleted_versions_count}, проектов: {deleted_projects_count}.')
-    
-    return redirect('ipr_upload_list', pk=ipr_pk)
+        # 6. Удаляем "осиротевшие" мастер-проекты
+        if affected_project_ids:
+            orphan_projects_qs = Project.objects.filter(
+                id__in=affected_project_ids,
+                versions__isnull=True
+            )
+            if orphan_projects_qs.exists():
+                orphan_projects_qs.delete()
+                
+        # 7. Сбрасываем статусы
+        ipr.reconciliation_status = 'NOT_RUN'
+        ipr.is_clearing = False
+        ipr.save()
+        
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Очистка данных завершена (ИПР {ipr.code}).")
+        
+    except Exception as e:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_clearing = False
+        ipr.save()
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Ошибка очистки данных (ИПР {ipr.code}).")
+        print(f"Ошибка при фоновой очистке данных: {e}")
+    finally:
+        connection.close()
+
+
+def _do_delete_form_in_thread(ipr_pk, upload_id, file_name, user_id=None):
+    deleted_ok = False
+    try:
+        upload = UploadedForm.objects.get(pk=upload_id)
+        
+        # 1. Удаляем тяжелые данные формы (JSON)
+        UploadedFormRawData.objects.filter(uploaded_form=upload).delete()
+        
+        # 2. Удаляем связи с проектами (чтобы они стали "сиротами" и очистились)
+        ProjectFormLink.objects.filter(uploaded_form=upload).delete()
+        
+        # 3. ОБНУЛЯЕМ форму, но НЕ УДАЛЯЕМ её!
+        upload.status = 'pending'
+        upload.file_name = ''
+        upload.progress_total = 0
+        upload.raw_row_count = 0
+        upload.error_log = ''
+        upload.save()
+        
+        # 4. Очищаем старые результаты сверки
+        ReconciliationResult.objects.filter(ipr_version_id=ipr_pk).delete()
+        
+        # 5. Запускаем "сборщик мусора" для проектов и версий
+        orphan_versions_qs = ProjectVersion.objects.filter(
+            ipr_version_id=ipr_pk,
+            form_links__isnull=True
+        )
+        affected_project_ids = list(orphan_versions_qs.values_list('project_id', flat=True))
+        
+        if orphan_versions_qs.exists():
+            orphan_versions_qs.delete()
+        
+        if affected_project_ids:
+            orphan_projects_qs = Project.objects.filter(
+                id__in=affected_project_ids, 
+                versions__isnull=True
+            )
+            if orphan_projects_qs.exists():
+                orphan_projects_qs.delete()
+        
+        deleted_ok = True
+                
+    except Exception as e:
+        print(f"Ошибка при удалении данных формы в фоне: {e}")
+    finally:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_processing_projects = False
+        ipr.reconciliation_status = 'NOT_RUN'
+        ipr.save()
+        
+        if user_id:
+            if deleted_ok:
+                Notification.objects.create(user_id=user_id, message=f"Форма «{file_name}» удалена (ИПР {ipr.code}).")
+            else:
+                Notification.objects.create(user_id=user_id, message=f"Ошибка удаления формы «{file_name}» (ИПР {ipr.code}).")
+        
+        from django.db import connection
+        connection.close()
 
 
 from collections import defaultdict
   
 def reconcile_projects(request, ipr_pk):
-    """Запускает расчет сверки в фоновом режиме и сразу возвращает ответ."""
+    """Запускает расчет сверки в фоновом режиме с предварительной проверкой."""
     ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
     
     if ipr.is_reconciling:
         messages.warning(request, 'Расчет уже выполняется. Пожалуйста, подождите.')
         return redirect('ipr_upload_list', pk=ipr.pk)
 
-    # Ставим флаг, что расчет начат
+    # --- ПРОВЕРКИ ПЕРЕД ЗАПУСКОМ ---
+    main_form = UploadedForm.objects.filter(ipr_version=ipr, reg_form__is_main=True).first()
+    
+    if not main_form:
+        messages.error(request, 'Ошибка: Основная форма (Форма 2) не найдена в перечне. Проверьте настройки справочника форм.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    if main_form.status == 'pending':
+        messages.error(request, 'Ошибка: Основная форма (Форма 2) не загружена. Загрузите файл.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    if main_form.status == 'error':
+        messages.error(request, 'Ошибка: Основная форма (Форма 2) содержит ошибки. Удалите её и загрузите заново.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+        
+    if not main_form.project_links.exists():
+        messages.error(request, 'Ошибка: По основной форме (Форма 2) не созданы проекты. Нажмите на иконку «Создать проекты» (📦) в строке Формы 2.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    # --- ВСЕ ПРОВЕРКИ ПРОЙДЕНЫ, ЗАПУСКАЕМ ---
     ipr.is_reconciling = True
     ipr.save()
 
-    # Запускаем фоновый поток
-    t = threading.Thread(target=_do_reconcile_in_thread, args=(ipr_pk,))
+    t = threading.Thread(target=_do_reconcile_in_thread, args=(ipr_pk, request.user.id))
     t.daemon = True
     t.start()
 
     messages.info(request, 'Запущен расчет сверки в фоновом режиме. Вы можете продолжать работу на других вкладках.')
     return redirect('ipr_upload_list', pk=ipr.pk)
 
-
-def _do_reconcile_in_thread(ipr_pk):
+def _do_reconcile_in_thread(ipr_pk, user_id=None):
     """Внутренняя функция, которая крутится в фоне."""
     try:
         ipr = IPRVersion.objects.get(pk=ipr_pk)
@@ -1279,12 +1618,17 @@ def _do_reconcile_in_thread(ipr_pk):
         ipr.reconciliation_status = 'ERROR' if has_errors else 'OK'
         ipr.is_reconciling = False
         ipr.save()
+        
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Расчет сверки завершён (ИПР {ipr.code}).")
 
     except Exception as e:
         ipr = IPRVersion.objects.get(pk=ipr_pk)
         ipr.is_reconciling = False
         ipr.reconciliation_status = 'NOT_RUN'
         ipr.save()
+        if user_id:
+            Notification.objects.create(user_id=user_id, message=f"Ошибка расчета сверки (ИПР {ipr.code}): {e}")
         print(f"Ошибка в фоновом расчете: {e}")
     finally:
         connection.close()
@@ -1528,3 +1872,45 @@ def export_reconcile_matrix(request, ipr_pk):
     
     return response
 
+
+
+@login_required
+def profile_view(request):
+    """Страница профиля пользователя."""
+    if request.method == 'POST':
+        form = UserProfileForm(request.POST, instance=request.user)
+        if form.is_valid():
+            form.save()
+            messages.success(request, 'Профиль обновлён.')
+            return redirect('profile')
+    else:
+        form = UserProfileForm(instance=request.user)
+    
+    return render(request, 'core/profile.html', {'form': form})
+
+from django.http import JsonResponse
+from django.views.decorators.http import require_GET, require_POST
+
+@require_GET
+def api_get_notifications(request):
+    """Возвращает непрочитанные уведомления текущего пользователя."""
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    notifs = Notification.objects.filter(user=request.user, is_read=False).order_by('created_at')
+    data = [{'id': n.id, 'message': n.message, 'created_at': n.created_at.strftime('%H:%M:%S')} for n in notifs]
+    return JsonResponse({'notifications': data})
+
+@require_POST
+def api_mark_notifications_read(request):
+    """Помечает уведомления как прочитанные по списку id."""
+    if not request.user.is_authenticated:
+        return JsonResponse({'error': 'unauthorized'}, status=401)
+    import json
+    try:
+        body = json.loads(request.body)
+        ids = body.get('ids', [])
+    except Exception:
+        ids = []
+    if ids:
+        Notification.objects.filter(user=request.user, id__in=ids).update(is_read=True)
+    return JsonResponse({'status': 'ok'})

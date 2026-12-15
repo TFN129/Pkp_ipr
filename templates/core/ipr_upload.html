@@ -14,7 +14,6 @@
 <p style="color: #666; margin-bottom: 10px;">
     ТСО: {{ ipr.tso.short_name }} | Субъект: {{ ipr.subject_rf.name }} | Год раскрытия: {{ ipr.year_disclosure }}
     
-    <!-- НОВЫЙ БЛОК: Статус проверки -->
     <span style="margin-left: 20px; font-weight: bold;">Статус сверки проектов:</span>
     {% if ipr.is_reconciling %}
         <span style="background-color: #fff3cd; color: #856404; padding: 3px 8px; border-radius: 4px; font-size: 12px;">⏳ Идет расчет...</span>
@@ -25,33 +24,65 @@
     {% elif ipr.reconciliation_status == 'ERROR' %}
         <span style="background-color: #f8d7da; color: #721c24; padding: 3px 8px; border-radius: 4px; font-size: 12px;">🔴 С ошибками</span>
     {% endif %}
+
+    <!-- ПРЕДУПРЕЖДЕНИЕ О ПЕРЕГЕНЕРАЦИИ (ПЕРЕНЕСЕНО СЮДА) -->
+    {% if has_form_differences %}
+        <span style="margin-left: 20px; background-color: #fff3cd; border: 1px solid #ffeeba; padding: 3px 8px; border-radius: 4px; font-size: 12px; color: #856404;">
+            <i class="bi bi-exclamation-triangle"></i> Перечень форм не соответствует настройкам.
+            <a href="{% url 'regenerate_forms' ipr.pk %}" style="color: #856404; text-decoration: underline; font-weight: bold;" onclick="return confirm('Актуализировать перечень форм?');">Актуализировать</a>
+        </span>
+    {% endif %}
 </p>
 
-<div style="margin: 16px 0; display: flex; gap: 10px; flex-wrap: wrap;">
-    <a href="#" class="btn">📂 Загрузить пакет из папки</a>
-    <a href="#" class="btn">⚙️ Запустить интерпретацию всех</a>
+<div style="margin: 16px 0; display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
     
-    {% if has_active_processes or ipr.is_reconciling %}
-        <!-- Если есть процессы, кнопка заблокирована -->
-        <button class="btn" disabled title="Дождитесь завершения текущих операций в формах" style="opacity: 0.5; cursor: not-allowed;">
-            <i class="bi bi-check2-square"></i> Проверить проекты
-        </button>
+    <!-- ПРОВЕРКА БЛОКИРУЮЩЕГО СТАТУСА -->
+    {% if ipr.status and not ipr.status.allows_project_actions %}
+        <div style="background-color: #f8d7da; color: #721c24; padding: 8px 12px; border-radius: 4px; border: 1px solid #f5c6cb; font-size: 13px;">
+            <i class="bi bi-lock-fill"></i> <b>Внимание!</b> Текущий статус ИПР ({{ ipr.status.name }}) запрещает изменение данных. Доступен только просмотр и интерпретация.
+        </div>
     {% else %}
-        {% if has_reconciliation_results %}
-            <a href="{% url 'project_reconciliation_matrix' ipr.pk %}" class="btn" style="background-color: #198754; color: white; border-color: #198754; font-weight: bold;">
-                <i class="bi bi-table"></i> Показать результаты сверки
-            </a>
-            <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn btn-secondary" onclick="return confirm('Вы уверены, что хотите пересчитать результаты сверки?');" title="Пересчитать">
-                <i class="bi bi-arrow-clockwise"></i> Пересчитать
-            </a>
-        {% else %}
-            <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn">
+        <!-- КНОПКИ ДЕЙСТВИЙ (ДОСТУПНЫ, ЕСЛИ СТАТУС РАЗРЕШАЕТ) -->
+        <a href="#" class="btn">📂 Загрузить пакет из папки</a>
+        <a href="#" class="btn">⚙️ Запустить интерпретацию всех</a>
+
+        {% if has_active_processes or ipr.is_reconciling or ipr.is_processing_projects %}
+            <button class="btn" disabled title="Дождитесь завершения текущих операций в формах" style="opacity: 0.5; cursor: not-allowed;">
                 <i class="bi bi-check2-square"></i> Проверить проекты
+            </button>
+        {% else %}
+            {% if has_reconciliation_results %}
+                <a href="{% url 'project_reconciliation_matrix' ipr.pk %}" class="btn" style="background-color: #198754; color: white; border-color: #198754; font-weight: bold;">
+                    <i class="bi bi-table"></i> Показать результаты сверки
+                </a>
+                <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn btn-secondary" onclick="return confirm('Вы уверены, что хотите пересчитать результаты сверки?');" title="Пересчитать">
+                    <i class="bi bi-arrow-clockwise"></i> Пересчитать
+                </a>
+            {% else %}
+                <a href="{% url 'reconcile_projects' ipr.pk %}" class="btn">
+                    <i class="bi bi-check2-square"></i> Проверить проекты
+                </a>
+            {% endif %}
+        {% endif %}
+
+        <!-- ВОЗВРАЩАЕМ КНОПКУ ОЧИСТКИ -->
+        {% if ipr.is_clearing %}
+            <button class="btn" disabled title="Идет очистка данных..." style="opacity: 0.5; cursor: not-allowed;">
+                🗑️ Очистка...
+            </button>
+        {% else %}
+            <a href="{% url 'clear_all_data' ipr.pk %}" class="btn" onclick="return confirm('ВНИМАНИЕ! Будут удалены все загруженные данные, проекты и результаты сверки. Список форм останется.\n\nВы уверены?');">
+                🗑️ Очистить все данные
             </a>
         {% endif %}
     {% endif %}
-    
-    <a href="#" class="btn">🗑️ Очистить все данные</a>
+
+    <!-- ИНДИКАТОР ОЧИСТКИ -->
+    {% if ipr.is_clearing %}
+        <span style="background-color: #fff3cd; color: #856404; padding: 3px 8px; border-radius: 4px; font-size: 12px;">
+            ⏳ Идет очистка данных...
+        </span>
+    {% endif %}
 </div>
 
 <!-- Панель фильтров -->
@@ -142,7 +173,8 @@
 
                 {% elif form.status == 'pending' %}
                     <!-- Ожидает: Загрузить (скрытый input) -->
-                    <a href="#" onclick="document.getElementById('file_{{ form.id }}').click(); return false;" title="Загрузить файл"><i class="bi bi-cloud-arrow-up"></i></a>
+                    <a href="#" onclick="startUpload({{ form.id }}); return false;" title="Загрузить файл"><i class="bi bi-cloud-arrow-up"></i></a>
+
                     <form method="post" enctype="multipart/form-data" action="{% url 'upload_form_file' ipr.pk form.reg_form.id form.form_year|default:'0' %}" style="display:none;">
                         {% csrf_token %}
                         <input type="file" name="file" id="file_{{ form.id }}" accept=".xlsx, .xls" onchange="this.form.submit()">
@@ -155,18 +187,31 @@
                         <a href="{% url 'interpret_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Интерпретировать"><i class="bi bi-gear"></i></a>
                     {% else %}
                         <!-- С проектами -->
-                        {% if form.status == 'success' %}
-                            <a href="{% url 'create_projects_for_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Создать проекты"><i class="bi bi-box-seam"></i></a>
-                        {% elif form.status == 'projects_created' %}
-                            <a href="{% url 'interpret_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Интерпретировать"><i class="bi bi-gear"></i></a>
+                        {% if ipr.is_processing_projects %}
+                            <!-- Если идет глобальная обработка, блокируем кнопки -->
+                            <span style="color: #0d6efd; font-size: 13px;" title="Идет обработка проектов...">
+                                <i class="bi bi-hourglass-split"></i>
+                            </span>
+                        {% else %}
+                            {% if form.status == 'success' %}
+                                <a href="{% url 'create_projects_for_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Создать проекты"><i class="bi bi-box-seam"></i></a>
+                            {% elif form.status == 'projects_created' %}
+                                <a href="{% url 'interpret_form' ipr_pk=form.ipr_version.id upload_id=form.id %}" title="Интерпретировать"><i class="bi bi-gear"></i></a>
+                            {% endif %}
                         {% endif %}
                     {% endif %}
 
                     <!-- Лог, Удалить (всегда после загрузки) -->
                     <a href="#" onclick="alert('{{ form.error_log|default:'Ошибок нет'|escapejs }}'); return false;" title="Лог ошибок"><i class="bi bi-file-text"></i></a>
-                    <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" title="Удалить" onclick="return confirm('Удалить форму?');"><i class="bi bi-trash"></i></a>
+                    
+                    {% if ipr.is_processing_projects %}
+                        <span title="Дождитесь завершения операций" style="opacity: 0.5;"><i class="bi bi-trash"></i></span>
+                    {% else %}
+                        <a href="{% url 'delete_uploaded_file' ipr.pk form.id %}" title="Удалить" onclick="return confirm('Удалить форму?');"><i class="bi bi-trash"></i></a>
+                    {% endif %}
                 {% endif %}
-            </td>
+
+                </td>
 
             <td data-col="file_name" style="padding: 8px; border: 1px solid #dee2e6; font-size: 12px; color: #555;">
                 {{ form.file_name|default:"—" }}
@@ -191,13 +236,28 @@
     }
 </script>
 
-{% if ipr.is_reconciling %}
 <script>
-    setTimeout(function() {
-        window.location.reload();
-    }, 5000);
-</script>
-{% endif %}
+    // Флаг, который останавливает автообновление, пока пользователь выбирает файл
+    let isUploading = false;
 
+    function startUpload(formId) {
+        isUploading = true; // Останавливаем таймер
+        document.getElementById('file_' + formId).click();
+        
+        // Если пользователь передумал и закрыл окно выбора файла, 
+        // возвращаем автообновление через 60 секунд
+        setTimeout(function() { isUploading = false; }, 60000);
+    }
+
+    {% if has_active_processes or ipr.is_reconciling or ipr.is_processing_projects or ipr.is_clearing %}
+    setInterval(function() {
+        if (!isUploading) {
+            window.location.reload();
+        }
+    }, 5000);
+    {% endif %}
+
+
+</script>
 
 {% endblock %}

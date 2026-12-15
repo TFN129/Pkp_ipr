@@ -1,5 +1,157 @@
 ﻿==================================================
 PROJECT DUMP: ПКП ИПР ТСО
+Дата обновления: 15.12.2026
+==================================================
+
+--- АРХИТЕКТУРА И КЛЮЧЕВЫЕ РЕШЕНИЯ ---
+* Django 6.1.3, SQLite (WAL), сборка EXE (PyInstaller).
+* Слои: UploadedForm (метаданные) + UploadedFormRawData (JSON) -> ProjectVersion -> UnifiedProjectData (в планах).
+* Асинхронность: threading.Thread для фоновых процессов.
+* Глобальная блокировка записи в БД: db_write_lock = threading.Lock().
+* Авторизация: стандартные django.contrib.auth + LoginRequiredMiddleware (core/middleware.py).
+* Роли: is_staff (админ — видит админку и «Завершить работу»); обычный пользователь — только рабочие экраны.
+
+--- core/models.py ---
+class IPRVersion(models.Model):
+    # ... существующие поля ...
+    is_reconciling = models.BooleanField(default=False)        # идет расчет сверки
+    is_processing_projects = models.BooleanField(default=False) # создание/удаление проектов
+    is_clearing = models.BooleanField(default=False)           # очистка данных
+    reconciliation_status = models.CharField(...)              # NOT_RUN / OK / ERROR
+
+class Status(models.Model):
+    # ...
+    regenerate_forms = models.BooleanField(default=True)          # разрешает перегенерацию перечня форм
+    allows_project_actions = models.BooleanField(default=True)    # разрешает загрузку, создание/удаление, очистку, перегенерацию
+
+class UploadedForm(models.Model):
+    # ... метаданные, БЕЗ raw_data ...
+    temp_file_path = models.CharField(max_length=500, blank=True) # путь к временному файлу при загрузке
+    STATUS_CHOICES = [('pending','Ожидает'), ('loading','Выполняется загрузка...'),
+                      ('success','Загружена'), ('creating_projects','Создаются проекты...'),
+                      ('projects_created','Проекты созданы'), ('deleting','Выполняется удаление...'),
+                      ('error','Ошибка')]
+
+class UploadedFormRawData(models.Model):
+    uploaded_form = models.OneToOneField(UploadedForm, on_delete=models.CASCADE, related_name='rawdata')
+    data = models.JSONField()
+
+class Notification(models.Model):
+    user = models.ForeignKey(User, on_delete=models.CASCADE, related_name='notifications')
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    is_read = models.BooleanField(default=False)
+
+--- core/views.py (ключевые функции) ---
+# Импорт: from .models import ..., Notification
+# Глобально: db_write_lock = threading.Lock()
+
+# Авторизация и профиль
+@login_required
+def profile_view(request): ...
+
+# API уведомлений
+def api_get_notifications(request):      # GET /api/notifications/ -> JSON список непрочитанных
+def api_mark_notifications_read(request): # POST /api/notifications/mark-read/ -> пометить прочитанными
+
+# Фоновые процессы (все с передачей user_id и созданием Notification по завершении)
+def upload_form_file(request, ipr_pk, form_id, year):
+    # проверка статуса (allows_project_actions), сохранение во временный файл,
+    # создание UploadedForm(status='loading'), запуск _process_uploaded_file(form_obj.pk, request.user.id)
+
+def _process_uploaded_file(upload_id, user_id=None):
+    # чтение Excel, проверки ТСО/года/формы, подсчет проектов,
+    # сохранение raw_data в UploadedFormRawData, статус='success', Notification
+
+def create_projects_for_form(request, ipr_pk, upload_id):
+    # проверка статуса, блокировка, запуск _do_create_projects_in_thread(ipr_pk, upload_id, request.user.id)
+
+def _do_create_projects_in_thread(ipr_pk, upload_id, user_id=None):
+    # bulk_create проектов/версий/связей, сброс ReconciliationResult, Notification
+
+def delete_uploaded_file(request, ipr_pk, upload_id):
+    # проверка статуса, блокировка, запуск _do_delete_form_in_thread(ipr_pk, upload_id, file_name, request.user.id)
+
+def _do_delete_form_in_thread(ipr_pk, upload_id, file_name, user_id=None):
+    # удаление JSON и связей, обнуление формы (status='pending'), сборщик мусора, Notification
+
+def clear_all_data(request, ipr_pk):
+    # проверка статуса, блокировка, запуск _do_clear_all_in_thread(ipr_pk, request.user.id)
+
+def _do_clear_all_in_thread(ipr_pk, user_id=None):
+    # удаление результатов сверки, JSON, связей, обнуление форм, сборщик мусора, сброс статусов, Notification
+
+def reconcile_projects(request, ipr_pk):
+    # предварительные проверки (основная форма загружена, проекты созданы),
+    # запуск _do_reconcile_in_thread(ipr_pk, request.user.id)
+
+def _do_reconcile_in_thread(ipr_pk, user_id=None):
+    # матрица сверки, bulk_create ReconciliationResult, Notification
+
+def shutdown_app(request):
+    # только для is_staff; проверка активных процессов (is_clearing/is_processing_projects/is_reconciling
+    # и статусов loading/creating_projects/deleting); блокировка завершения при активных процессах
+
+# Ручная актуализация форм
+def check_forms_consistency(ipr_version): # возвращает True, если есть отличия
+def regenerate_forms(request, ipr_pk):    # ручная перегенерация (проверка allows_project_actions и regenerate_forms)
+
+# Матрица сверки
+def project_reconciliation_matrix(request, ipr_pk):
+    # пагинация (per_page: 50/100/500/1000/all), сортировка (project, hier, status, notes),
+    # заголовки форм с годами, иконки цветов (bi-plus-circle-fill / bi-dash-circle-fill)
+
+def export_reconcile_matrix(request, ipr_pk):
+    # write_only=True, WriteOnlyCell, цвета фона, имя файла с датой/временем
+
+--- core/urls.py (добавленные маршруты) ---
+path('accounts/', include('django.contrib.auth.urls')),  # в главном urls.py
+path('profile/', views.profile_view, name='profile'),
+path('api/notifications/', views.api_get_notifications, name='api_notifications'),
+path('api/notifications/mark-read/', views.api_mark_notifications_read, name='api_notifications_mark_read'),
+
+--- core/middleware.py ---
+class LoginRequiredMiddleware:
+    # пропускает: /accounts/, /admin/, /api/, /static/, /media/
+
+--- core/admin.py ---
+# Зарегистрированы: ProjectFormLink, ReconciliationResult, Notification.
+# В StatusAdmin добавлены поля regenerate_forms и allows_project_actions.
+# В UploadedFormRawDataAdmin — отображение версии ИПР, формы, файла, года.
+
+--- templates/core/base.html ---
+# В <head> добавлен <meta name="csrf-token" content="{{ csrf_token }}">.
+# В шапке: имя пользователя (ссылка на /profile/), бейдж «Админ», кнопка «Выйти» (POST logout).
+# В боковом меню: «Админ-панель» и «Завершить работу» только для is_staff (с подтверждением).
+# Внизу: контейнер #notification-container + JS-поллер /api/notifications/ (только при visibilityState==='visible', опрос каждые 10 с + немедленный опрос при переключении на вкладку).
+
+--- templates/core/ipr_upload.html ---
+# Предупреждение о несоответствии перечня форм (has_form_differences) — в блоке статуса сверху.
+# Кнопка «Актуализировать» (regenerate_forms).
+# Кнопка «Очистить все данные» (асинхронная, с подтверждением).
+# Блокировка кнопок при is_processing_projects / is_reconciling / is_clearing.
+# Автообновление страницы (setInterval) при активных процессах; флаг isUploading останавливает таймер при выборе файла.
+
+--- templates/registration/ ---
+login.html                # страница входа с фоном static/images/login_bg.jpg
+password_change_form.html # смена пароля
+password_change_done.html # успешная смена пароля
+
+--- templates/core/ipr_list.html ---
+# Добавлен столбец «Сверка проектов» с цветными бейджами (NOT_RUN / OK / ERROR).
+
+--- templates/core/reconcile_matrix.html ---
+# В заголовках форм — год (form_year).
+# Пагинация с выбором количества строк (50/100/500/1000/all).
+# Сортировка по project, hier, status, notes.
+
+--- static/images/ ---
+login_bg.jpg  # фоновая картинка для страницы входа
+
+
+*** прежняя версия
+==================================================
+PROJECT DUMP: ПКП ИПР ТСО
 Дата обновления: 07.12.2026
 ==================================================
 

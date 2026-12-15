@@ -67,6 +67,12 @@
                     {% else %}
                         Форма {{ form.reg_form.form_number }}
                     {% endif %}
+                    
+                    <!-- ДОБАВЛЯЕМ ВОТ ЭТОТ БЛОК: -->
+                    {% if form.form_year %}
+                        <br><span style="font-weight: normal; font-size: 11px; color: #666;">({{ form.form_year }})</span>
+                    {% endif %}
+                    
                 </th>
             {% endfor %}
             <th data-col="notes" data-label="Примечание" data-sortable="notes" style="padding: 8px; border: 1px solid #dee2e6; text-align: left; width: 30%;">Примечание</th>

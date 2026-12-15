@@ -114,3 +114,21 @@ class ProjectVersionForm(forms.ModelForm):
         if ys and ye and ye <= ys:
             raise forms.ValidationError("Год окончания должен быть больше года начала")
         return cleaned
+
+from django.contrib.auth.models import User
+
+class UserProfileForm(forms.ModelForm):
+    """Форма для редактирования профиля пользователя."""
+    class Meta:
+        model = User
+        fields = ['first_name', 'last_name', 'email']
+        labels = {
+            'first_name': 'Имя',
+            'last_name': 'Фамилия',
+            'email': 'Email',
+        }
+        widgets = {
+            'first_name': forms.TextInput(attrs={'class': 'form-control'}),
+            'last_name': forms.TextInput(attrs={'class': 'form-control'}),
+            'email': forms.EmailInput(attrs={'class': 'form-control'}),
+        }   

@@ -4,7 +4,8 @@ from .models import (
     IPRVersion, Project, ProjectVersion,
     UploadedForm, UploadedFormRawData, 
     InterpretedData, UnifiedProjectData, # <-- Добавили новые модели для импорта
-    ProjectFormLink, ReconciliationResult
+    ProjectFormLink, ReconciliationResult,
+    Notification
 )
 
 from django.db.models import FloatField, F, Value, Case, When
@@ -25,11 +26,12 @@ class SubjectRFAdmin(admin.ModelAdmin):
     list_display = ('code', 'name')
     search_fields = ('name',)
 
-
 @admin.register(Status)
 class StatusAdmin(admin.ModelAdmin):
-    list_display = ('entity_type', 'code', 'name','regenerate_forms')
-    list_filter = ('entity_type',)
+    list_display = ('entity_type', 'code', 'name', 'regenerate_forms', 'allows_project_actions')
+    list_filter = ('entity_type', 'allows_project_actions')
+    list_editable = ('regenerate_forms', 'allows_project_actions') # Позволяет менять галочки прямо в списке
+
 
 @admin.register(RegForm)
 class RegFormAdmin(admin.ModelAdmin):
@@ -244,3 +246,9 @@ class ProjectFormLinkAdmin(admin.ModelAdmin):
         @admin.display(description='Год формы')
         def get_year(self, obj):
             return obj.uploaded_form.form_year or '—'   
+
+@admin.register(Notification)
+class NotificationAdmin(admin.ModelAdmin):
+    list_display = ('user', 'message', 'created_at', 'is_read')
+    list_filter = ('is_read', 'user')
+    search_fields = ('message', 'user__username')

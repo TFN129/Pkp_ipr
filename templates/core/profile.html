@@ -1,0 +1,42 @@
+{% extends "core/base.html" %}
+{% block title %}Профиль пользователя{% endblock %}
+{% block content %}
+
+<h1>Профиль пользователя</h1>
+
+<p style="color: #666; font-size: 14px;">
+    Логин: <b>{{ user.username }}</b> (изменить нельзя)
+    <br>
+    Роль: 
+    {% if user.is_staff %}
+        <span style="background: #0d6efd; color: white; padding: 2px 8px; border-radius: 4px; font-size: 12px;">Администратор</span>
+    {% else %}
+        <span style="background: #e2e3e5; color: #383d41; padding: 2px 8px; border-radius: 4px; font-size: 12px;">Пользователь</span>
+    {% endif %}
+</p>
+
+<form method="post" style="max-width: 500px; margin-top: 20px;">
+    {% csrf_token %}
+    
+    <div class="form-row" style="margin-bottom: 15px;">
+        <label>{{ form.first_name.label }}</label>
+        {{ form.first_name }}
+    </div>
+    
+    <div class="form-row" style="margin-bottom: 15px;">
+        <label>{{ form.last_name.label }}</label>
+        {{ form.last_name }}
+    </div>
+    
+    <div class="form-row" style="margin-bottom: 15px;">
+        <label>{{ form.email.label }}</label>
+        {{ form.email }}
+    </div>
+    
+    <div style="display: flex; gap: 10px; margin-top: 20px;">
+        <button type="submit" class="btn btn-primary">Сохранить</button>
+        <a href="{% url 'password_change' %}" class="btn btn-secondary">Сменить пароль</a>
+    </div>
+</form>
+
+{% endblock %}

@@ -75,6 +75,10 @@
             <th data-col="approved"  data-sortable="approved"  data-label="Утверждённая">Утверждённая</th>
             <th data-col="order"                              data-label="Приказ">Приказ</th>
             <th data-col="status"    data-sortable="status"    data-label="Статус">Статус</th>
+                        <!-- НОВЫЙ СТОЛБЕЦ -->
+            <th data-col="reconciliation" data-sortable="reconciliation" data-label="Сверка проектов">Сверка проектов</th>
+            <th data-col="planned" data-sortable="planned" data-label="Плановая проверка">Плановая проверка</th>
+            
             <th data-col="planned"   data-sortable="planned"   data-label="Плановая проверка">Плановая проверка</th>
             <th data-col="actual"    data-sortable="actual"    data-label="Фактическая проверка">Фактическая проверка</th>
             <th data-col="published" data-sortable="published" data-label="Дата публикации">Дата публикации</th>
@@ -103,6 +107,20 @@
                 {% if item.order_number %}№ {{ item.order_number }} от {{ item.order_date|date:"d.m.Y" }}{% else %}—{% endif %}
             </td>
             <td data-col="status">{{ item.status.name|default:"—" }}</td>
+            
+            <!-- НОВАЯ ЯЧЕЙКА С ЦВЕТОМ -->
+            <td data-col="reconciliation">
+                {% if item.reconciliation_status == 'NOT_RUN' %}
+                    <span style="background-color: #e2e3e5; color: #383d41; padding: 2px 6px; border-radius: 4px; font-size: 11px;">⚪ Не выполнена</span>
+                {% elif item.reconciliation_status == 'OK' %}
+                    <span style="background-color: #d4edda; color: #155724; padding: 2px 6px; border-radius: 4px; font-size: 11px;">🟢 Без ошибок</span>
+                {% elif item.reconciliation_status == 'ERROR' %}
+                    <span style="background-color: #f8d7da; color: #721c24; padding: 2px 6px; border-radius: 4px; font-size: 11px;">🔴 С ошибками</span>
+                {% endif %}
+            </td>
+            
+            <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"—" }}</td>
+
             <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"—" }}</td>
             <td data-col="actual">{{ item.actual_check_date|date:"d.m.Y"|default:"—" }}</td>
             <td data-col="published">{{ item.publication_date|date:"d.m.Y"|default:"—" }}</td>
