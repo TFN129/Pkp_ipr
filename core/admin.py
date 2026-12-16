@@ -73,17 +73,23 @@ class HierarchyNodeAdmin(admin.ModelAdmin):
     search_fields = ('code', 'name')
     ordering = ['order', 'code']
 
-
 @admin.register(IPRVersion)
 class IPRVersionAdmin(admin.ModelAdmin):
     list_display = (
         'code', 'tso', 'subject_rf', 'year_disclosure',
-        'version_number', 'is_approved', 'status', 'reconciliation_status',  
+        'version_number', 'is_approved', 'status',
+        'created_by', 'is_deleting',          # <-- добавили
     )
-    list_filter = ('is_approved', 'year_disclosure', 'status', 'tso', 'reconciliation_status')
+    list_filter = ('is_approved', 'year_disclosure', 'status', 'tso',
+                   'created_by', 'is_deleting')   # <-- добавили
     search_fields = ('code', 'tso__short_name', 'subject_rf__name')
     readonly_fields = ('code', 'version_number', 'created_at', 'updated_at')
     ordering = ('-year_disclosure', '-version_number')
+
+    def save_model(self, request, obj, form, change):
+        if not obj.created_by:
+            obj.created_by = request.user
+        super().save_model(request, obj, form, change)
 
 
 @admin.register(Project)

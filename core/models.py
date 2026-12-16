@@ -209,6 +209,14 @@ class IPRVersion(models.Model):
 
     is_processing_projects = models.BooleanField(default=False, verbose_name="Идет обработка проектов")
 
+    created_by = models.ForeignKey(
+        'auth.User', on_delete=models.SET_NULL, null=True, blank=True,
+        related_name='created_ipr_versions',
+        verbose_name="Автор версии"
+    )
+    is_deleting = models.BooleanField(default=False, verbose_name="Идёт удаление версии ИПР")
+
+
     class Meta:
         verbose_name = "Версия ИПР"
         verbose_name_plural = "Версии ИПР"

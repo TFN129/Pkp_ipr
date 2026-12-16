@@ -44,6 +44,15 @@
                     <option value="1" {% if filter_approved == "1" %}selected{% endif %}>Да</option>
                     <option value="0" {% if filter_approved == "0" %}selected{% endif %}>Нет</option>
                 </select>
+                <select name="author">
+                    <option value="">Все авторы</option>
+                    {% for u in author_options %}
+                        <option value="{{ u.pk }}" {% if filter_author == u.pk|stringformat:"s" %}selected{% endif %}>
+                            {{ u.get_full_name|default:u.username }}
+                        </option>
+                    {% endfor %}
+                </select>
+
 
                 <button type="submit" class="btn">Применить</button>
                 <a href="{% url 'ipr_list' %}" class="btn-link" style="white-space: nowrap;">Сбросить</a>
@@ -77,7 +86,6 @@
             <th data-col="status"    data-sortable="status"    data-label="Статус">Статус</th>
                         <!-- НОВЫЙ СТОЛБЕЦ -->
             <th data-col="reconciliation" data-sortable="reconciliation" data-label="Сверка проектов">Сверка проектов</th>
-            <th data-col="planned" data-sortable="planned" data-label="Плановая проверка">Плановая проверка</th>
             
             <th data-col="planned"   data-sortable="planned"   data-label="Плановая проверка">Плановая проверка</th>
             <th data-col="actual"    data-sortable="actual"    data-label="Фактическая проверка">Фактическая проверка</th>
@@ -90,13 +98,25 @@
         {% for item in items %}
         <tr>
             <td data-col="actions" class="actions-cell" style="text-align: center; white-space: nowrap;">
-                <a href="{% url 'ipr_detail' item.pk %}" title="Просмотр"><i class="bi bi-eye"></i></a>
-                <a href="{% url 'ipr_edit' item.pk %}" title="Редактировать"><i class="bi bi-pencil"></i></a>
-                <a href="{% url 'ipr_copy' item.pk %}" title="Копировать"><i class="bi bi-files"></i></a>
-                <a href="{% url 'ipr_delete' item.pk %}" class="delete" title="Удалить"><i class="bi bi-trash"></i></a>
+                {% if item.is_deleting %}
+                    <span style="color: #0d6efd; font-size: 12px;" title="Идёт удаление версии...">
+                        <i class="bi bi-hourglass-split"></i> Удаляется...
+                    </span>
+                {% else %}
+                    <a href="{% url 'ipr_detail' item.pk %}" title="Просмотр"><i class="bi bi-eye"></i></a>
+                    <a href="{% url 'ipr_edit' item.pk %}" title="Редактировать"><i class="bi bi-pencil"></i></a>
+                    <a href="{% url 'ipr_copy' item.pk %}" title="Копировать"><i class="bi bi-files"></i></a>
+                    <a href="{% url 'ipr_delete' item.pk %}" class="delete" title="Удалить"><i class="bi bi-trash"></i></a>
+                {% endif %}
             </td>
 
-            <td data-col="code"><strong>{{ item.code }}</strong></td>
+            <td data-col="code">
+                <strong>{{ item.code }}</strong>
+                {% if item.is_deleting %}
+                    <span style="background: #fff3cd; color: #856404; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">⏳ Удаляется</span>
+                {% endif %}
+            </td>
+
             <td data-col="tso">{{ item.tso.short_name }}</td>
             <td data-col="subject">{{ item.subject_rf.name }}</td>
             <td data-col="period">{{ item.year_start }}–{{ item.year_end }}</td>
@@ -118,8 +138,6 @@
                     <span style="background-color: #f8d7da; color: #721c24; padding: 2px 6px; border-radius: 4px; font-size: 11px;">🔴 С ошибками</span>
                 {% endif %}
             </td>
-            
-            <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"—" }}</td>
 
             <td data-col="planned">{{ item.planned_check_date|date:"d.m.Y"|default:"—" }}</td>
             <td data-col="actual">{{ item.actual_check_date|date:"d.m.Y"|default:"—" }}</td>
@@ -129,8 +147,8 @@
         </tr>
         {% empty %}
         <tr>
-            <td colspan="15" style="text-align:center;color:#999;padding:32px">
-                {% if filter_q or filter_tso or filter_status or filter_year or filter_approved %}
+            <td colspan="16" style="text-align:center;color:#999;padding:32px">
+                {% if filter_q or filter_tso or filter_status or filter_year or filter_approved or filter_author %}
                     По фильтрам ничего не найдено. <a href="{% url 'ipr_list' %}">Сбросить фильтры</a>
                 {% else %}
                     Версий ИПР пока нет. Создайте первую.
@@ -138,6 +156,8 @@
             </td>
         </tr>
         {% endfor %}
+
+
     </tbody>
 </table>
 

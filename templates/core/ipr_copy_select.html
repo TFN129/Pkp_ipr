@@ -1,0 +1,87 @@
+{% extends "core/base.html" %}
+{% block title %}Копирование версии ИПР{% endblock %}
+{% block content %}
+
+<p style="margin-bottom: 16px;">
+    <a href="{% url 'ipr_list' %}">← К списку версий</a>
+</p>
+
+<h1>Копирование версии ИПР</h1>
+
+<!-- Сводка по исходной версии -->
+<div style="background: #f8f9fa; border: 1px solid #dee2e6; border-radius: 4px; padding: 12px 16px; margin-bottom: 20px; max-width: 700px;">
+    <table style="width: 100%; font-size: 14px;">
+        <tr><th style="width: 180px; text-align: left; padding: 4px 0;">Исходная версия</th><td><strong>{{ src.code }}</strong></td></tr>
+        <tr><th style="text-align: left; padding: 4px 0;">ТСО</th><td>{{ src.tso.short_name }}</td></tr>
+        <tr><th style="text-align: left; padding: 4px 0;">Субъект РФ</th><td>{{ src.subject_rf.name }}</td></tr>
+        <tr><th style="text-align: left; padding: 4px 0;">Год раскрытия</th><td>{{ src.year_disclosure }}</td></tr>
+        <tr><th style="text-align: left; padding: 4px 0;">Период</th><td>{{ src.year_start }}–{{ src.year_end }}</td></tr>
+    </table>
+</div>
+
+<form method="post">
+    {% csrf_token %}
+    <input type="hidden" name="mode" value="copy">
+
+    <h2>Формы для копирования</h2>
+
+    {% if candidates %}
+    <div style="background: #fff; border: 1px solid #dee2e6; border-radius: 4px; padding: 8px; max-width: 900px; margin-bottom: 20px;">
+        <table style="width: 100%; border-collapse: collapse; font-size: 13px;">
+            <thead>
+                <tr style="background: #f4f6f8;">
+                    <th style="padding: 8px; border: 1px solid #dee2e6; width: 40px; text-align: center;">
+                        <input type="checkbox" id="check-all" onclick="toggleAll(this);" checked title="Отметить/снять все">
+                    </th>
+                    <th style="padding: 8px; border: 1px solid #dee2e6; text-align: left;">Форма</th>
+                    <th style="padding: 8px; border: 1px solid #dee2e6;">Год</th>
+                    <th style="padding: 8px; border: 1px solid #dee2e6;">Проектов</th>
+                    <th style="padding: 8px; border: 1px solid #dee2e6;">Статус</th>
+                    <th style="padding: 8px; border: 1px solid #dee2e6; text-align: left;">Файл</th>
+
+                </tr>
+            </thead>
+            <tbody>
+                {% for uf in candidates %}
+                <tr>
+                    <td style="padding: 8px; border: 1px solid #dee2e6; text-align: center;">
+                        <input type="checkbox" name="copy_forms" value="{{ uf.id }}" class="copy-forms-checkbox" checked>
+                    </td>
+                    <td style="padding: 8px; border: 1px solid #dee2e6;">{{ uf.reg_form.name }}</td>
+                    <td style="padding: 8px; border: 1px solid #dee2e6; text-align: center;">{{ uf.form_year|default:"—" }}</td>
+                    <td style="padding: 8px; border: 1px solid #dee2e6; text-align: center;">{{ uf.progress_total|default:"0" }}</td>
+                    <td style="padding: 8px; border: 1px solid #dee2e6; text-align: center;">
+                        {% if uf.status == 'success' %}<span style="color: green;">✅ Загружена</span>
+                        {% elif uf.status == 'projects_created' %}<span style="color: #0d6efd;">📦 Проекты созданы</span>
+                        {% else %}{{ uf.get_status_display }}{% endif %}
+                    </td>
+                    <td style="padding: 8px; border: 1px solid #dee2e6; font-size: 12px; color: #555;">{{ uf.file_name|default:"—" }}</td>
+                </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    </div>
+
+    <div style="margin-bottom: 20px;">
+        <label style="display: flex; align-items: center; gap: 8px; font-size: 14px; cursor: pointer;">
+            <input type="checkbox" name="create_projects">
+            <span>Создать проекты после копирования (в фоне)</span>
+        </label>
+    </div>
+    {% else %}
+    <p style="color: #666; font-size: 14px; margin-bottom: 20px;">Загруженных форм, доступных для копирования, нет.</p>
+    {% endif %}
+
+    <div style="display: flex; gap: 10px;">
+        <button type="submit" class="btn">Выполнить копирование</button>
+        <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
+    </div>
+</form>
+
+<script>
+    function toggleAll(source) {
+        document.querySelectorAll('.copy-forms-checkbox').forEach(cb => cb.checked = source.checked);
+    }
+</script>
+
+{% endblock %}

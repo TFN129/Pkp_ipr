@@ -24,6 +24,7 @@ from django.contrib import messages
 from django.db.models import Q, Max
 from django.http import HttpResponse
 from datetime import datetime
+from django.contrib.auth.models import User
 
 from django.db.models.functions import Cast
 from django.db.models import FloatField
@@ -102,8 +103,10 @@ def _apply_ipr_filters(qs, request):
         qs = qs.filter(is_approved=True)
     elif approved == '0':
         qs = qs.filter(is_approved=False)
-    return qs
+    if request.GET.get('author'):
+        qs = qs.filter(created_by_id=request.GET['author'])
 
+    return qs
 
 def _apply_ipr_sort(qs, request):
     sort_key = request.GET.get('sort', 'year')
@@ -117,19 +120,23 @@ def ipr_list(request):
     qs = _apply_ipr_filters(qs, request)
     qs, sort_key, sort_dir = _apply_ipr_sort(qs, request)
 
+
     ctx = {
         'items': qs,
         'tso_options': TSO.objects.all(),
         'status_options': Status.objects.filter(entity_type='версия ИПР'),
         'year_options': IPRVersion.objects.values_list('year_disclosure', flat=True)
                             .distinct().order_by('-year_disclosure'),
+        'author_options': User.objects.filter(created_ipr_versions__isnull=False).distinct().order_by('username'),
         'filter_q': request.GET.get('q', ''),
         'filter_tso': request.GET.get('tso', ''),
         'filter_status': request.GET.get('status', ''),
         'filter_year': str(request.GET.get('year', '')),
         'filter_approved': request.GET.get('approved', ''),
+        'filter_author': request.GET.get('author', ''),
         'sort_key': sort_key, 'sort_dir': sort_dir,
     }
+
     return render(request, 'core/ipr_list.html', ctx)
 
 
@@ -157,6 +164,7 @@ IPR_EXPORT_COLUMNS = {
     'created': ('Создана', lambda v: v.created_at.strftime('%d.%m.%Y %H:%M')),
     'updated': ('Изменена', lambda v: v.updated_at.strftime('%d.%m.%Y %H:%M')),
     'actions': ('Действия', lambda v: ''),
+    'created_by': ('Автор', lambda v: (v.created_by.get_full_name() or v.created_by.username) if v.created_by else '—'),    
 }
 
 
@@ -211,7 +219,12 @@ def ipr_create(request):
         form = IPRVersionForm(request.POST)
         if form.is_valid():
             obj = form.save()
+            print(f"[CREATE] После form.save(): pk={obj.pk}, code={obj.code}, status={obj.status}")
+            obj.created_by = request.user
+            obj.save()            
+            print(f"[CREATE] Перед вызовом generate_forms_for_ipr: status={obj.status}")
             generate_forms_for_ipr(obj)  # <--- ДОБАВИТЬ
+            print(f"[CREATE] После вызова generate_forms_for_ipr")
             messages.success(request, f'Создана версия ИПР: {obj.code}')
             return redirect('ipr_detail', pk=obj.pk)
     else:
@@ -236,6 +249,25 @@ def ipr_detail(request, pk):
         'is_edit': False, 
         'is_readonly': True
     })
+
+def ipr_tech_info(request, pk):
+    """Вкладка «Техническая информация» для версии ИПР."""
+    obj = get_object_or_404(IPRVersion, pk=pk)
+    
+    # Счётчики
+    forms_total = UploadedForm.objects.filter(ipr_version=obj).count()
+    forms_loaded = UploadedForm.objects.filter(ipr_version=obj, status__in=['success', 'projects_created']).count()
+    projects_count = ProjectVersion.objects.filter(ipr_version=obj).count()
+    reconciliations_count = ReconciliationResult.objects.filter(ipr_version=obj).count()
+    
+    ctx = {
+        'obj': obj,
+        'forms_total': forms_total,
+        'forms_loaded': forms_loaded,
+        'projects_count': projects_count,
+        'reconciliations_count': reconciliations_count,
+    }
+    return render(request, 'core/ipr_tech_info.html', ctx)
 
 
 def ipr_edit(request, pk):
@@ -272,38 +304,221 @@ def ipr_edit(request, pk):
         'is_readonly': False # Разрешаем редактирование
     })
 
-
-
 def ipr_delete(request, pk):
+    """Удаление версии ИПР: проверка прав и процессов, затем запуск в фоне."""
     obj = get_object_or_404(IPRVersion, pk=pk)
+
+    # --- Проверка прав: админ ИЛИ автор версии ---
+    is_author = obj.created_by and obj.created_by == request.user
+    if not (request.user.is_staff or is_author):
+        messages.error(request, 'У вас нет прав на удаление этой версии ИПР. Доступно администратору или автору версии.')
+        return redirect('ipr_list')
+
+    # --- Проверка активных процессов ---
+    active_ipr = IPRVersion.objects.filter(pk=pk).filter(
+        Q(is_clearing=True) | Q(is_processing_projects=True) |
+        Q(is_reconciling=True) | Q(is_deleting=True)
+    ).exists()
+
+    active_forms = UploadedForm.objects.filter(
+        ipr_version_id=pk,
+        status__in=['loading', 'creating_projects', 'deleting']
+    ).exists()
+
+    if active_ipr or active_forms:
+        messages.error(request, '⛔ Нельзя удалить версию ИПР: выполняются фоновые процессы. Дождитесь их завершения.')
+        return redirect('ipr_list')
+
     if request.method == 'POST':
         code = obj.code
-        obj.delete()
-        messages.success(request, f'Версия ИПР удалена: {code}')
-        return redirect('ipr_list')
-    return render(request, 'core/ipr_confirm_delete.html', {'obj': obj})
+        obj.is_deleting = True
+        obj.save()
 
+        t = threading.Thread(target=_do_delete_ipr_in_thread, args=(pk, request.user.id, code))
+        t.daemon = True
+        t.start()
+
+        messages.info(request, f'Запущено удаление версии ИПР «{code}» в фоновом режиме.')
+        return redirect('ipr_list')
+
+    # GET — показываем подтверждение
+    counts = {
+        'forms': UploadedForm.objects.filter(ipr_version=obj).count(),
+        'projects': ProjectVersion.objects.filter(ipr_version=obj).count(),
+        'reconciliations': ReconciliationResult.objects.filter(ipr_version=obj).count(),
+    }
+    return render(request, 'core/ipr_confirm_delete.html', {'obj': obj, 'counts': counts})
+
+def _do_delete_ipr_in_thread(ipr_pk, user_id, code):
+    """Фоновое каскадное удаление версии ИПР и всех связанных данных."""
+    ipr = None
+    try:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+
+        # 1. Удаляем тяжелые данные форм (JSON)
+        UploadedFormRawData.objects.filter(uploaded_form__ipr_version=ipr).delete()
+
+        # 2. Удаляем связи проектов с формами
+        ProjectFormLink.objects.filter(uploaded_form__ipr_version=ipr).delete()
+
+        # 3. Удаляем все загруженные формы этой версии
+        UploadedForm.objects.filter(ipr_version=ipr).delete()
+
+        # 4. Удаляем результаты сверки
+        ReconciliationResult.objects.filter(ipr_version=ipr).delete()
+
+        # 5. Собираем версии проектов и их проекты (для возможной чистки сирот)
+        project_versions = list(ProjectVersion.objects.filter(ipr_version=ipr))
+        affected_project_ids = set(pv.project_id for pv in project_versions)
+
+        # 6. Удаляем версии проектов
+        ProjectVersion.objects.filter(ipr_version=ipr).delete()
+
+        # 7. Удаляем мастер-проекты, у которых не осталось ни одной версии
+        if affected_project_ids:
+            orphan_projects = Project.objects.filter(
+                id__in=affected_project_ids,
+                versions__isnull=True
+            )
+            orphan_projects.delete()
+
+        # 8. Удаляем саму версию ИПР
+        ipr.delete()
+
+        # 9. Уведомление пользователю
+        if user_id:
+            Notification.objects.create(
+                user_id=user_id,
+                message=f"Версия ИПР «{code}» удалена."
+            )
+
+    except Exception as e:
+        # Если что-то пошло не так — снимаем флаг (версия остаётся)
+        if ipr:
+            ipr.is_deleting = False
+            ipr.save()
+        if user_id:
+            Notification.objects.create(
+                user_id=user_id,
+                message=f"Ошибка удаления версии ИПР «{code}»: {e}"
+            )
+        print(f"Ошибка при удалении версии ИПР в фоне: {e}")
+    finally:
+        from django.db import connection
+        connection.close()
 
 def ipr_copy(request, pk):
     src = get_object_or_404(IPRVersion, pk=pk)
-    if request.method == 'POST':
-        copy = IPRVersion(
-            tso=src.tso, subject_rf=src.subject_rf,
-            year_start=src.year_start, year_end=src.year_end,
-            year_disclosure=src.year_disclosure,
-            is_approved=False,
-             # ВОТ ЗДЕСЬ МЫ УБРАЛИ comparison_approved и comparison_previous
-            planned_check_date=src.planned_check_date,
-            note=(src.note + '\n\n[Копия с версии ' + src.code + ']').strip(),
-        )
-        try:
-            copy.status = Status.objects.get(entity_type='версия ИПР', code='1')
-        except Status.DoesNotExist:
-            pass
-        copy.save()
-        messages.success(request, f'Создана копия: {copy.code}')
-        return redirect('ipr_edit', pk=copy.pk)
-    return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
+    mode = request.GET.get('mode') or request.POST.get('mode')
+
+    # === ВЕТКА 1: «Создать по образцу» (без форм, с редактированием) ===
+    if mode == 'template':
+        if request.method == 'POST':
+            copy = IPRVersion(
+                tso=src.tso, subject_rf=src.subject_rf,
+                year_start=src.year_start, year_end=src.year_end,
+                year_disclosure=src.year_disclosure,
+                is_approved=False,
+                planned_check_date=src.planned_check_date,
+                created_by=request.user,
+                note=(src.note + '\n\n[Копия с версии ' + src.code + ']').strip(),
+            )
+            try:
+                copy.status = Status.objects.get(entity_type='версия ИПР', code='1')
+            except Status.DoesNotExist:
+                pass
+            copy.save()
+            messages.success(request, f'Создана копия: {copy.code}. Измените параметры и сохраните.')
+            return redirect('ipr_edit', pk=copy.pk)
+        return render(request, 'core/ipr_confirm_copy.html', {'obj': src})
+
+    # === ВЕТКА 2: «Сделать версию текущей ИПР» (с выбором форм) ===
+    if mode == 'copy':
+        if request.method == 'POST':
+            selected_ids = request.POST.getlist('copy_forms')
+            create_projects = request.POST.get('create_projects') == 'on'
+
+            copy = IPRVersion(
+                tso=src.tso, subject_rf=src.subject_rf,
+                year_start=src.year_start, year_end=src.year_end,
+                year_disclosure=src.year_disclosure,
+                is_approved=False,
+                planned_check_date=src.planned_check_date,
+                created_by=request.user,
+                note=(src.note + '\n\n[Копия с версии ' + src.code + ']').strip(),
+            )
+            try:
+                copy.status = Status.objects.get(entity_type='версия ИПР', code='1')
+            except Status.DoesNotExist:
+                pass
+            copy.save()
+
+            generate_forms_for_ipr(copy)
+
+            can_copy_projects = (
+                src.tso_id == copy.tso_id and
+                src.subject_rf_id == copy.subject_rf_id and
+                src.year_start == copy.year_start and
+                src.year_end == copy.year_end and
+                src.year_disclosure == copy.year_disclosure
+            )
+
+            copied_upload_ids = []
+            if can_copy_projects:
+                for src_uf_id in selected_ids:
+                    src_uf = UploadedForm.objects.filter(
+                        pk=src_uf_id, ipr_version=src,
+                        status__in=['success', 'projects_created']
+                    ).first()
+                    if not src_uf:
+                        continue
+
+                    dst_uf = UploadedForm.objects.filter(
+                        ipr_version=copy,
+                        reg_form=src_uf.reg_form,
+                        form_year=src_uf.form_year
+                    ).first()
+                    if not dst_uf:
+                        continue
+
+                    # Метаданные (статус НЕ копируем — ставим success)
+                    dst_uf.file_name = src_uf.file_name
+                    dst_uf.status = 'success'
+                    dst_uf.progress_total = src_uf.progress_total
+                    dst_uf.raw_row_count = src_uf.raw_row_count
+                    dst_uf.error_log = src_uf.error_log
+                    dst_uf.save()
+
+                    # JSON
+                    src_data = UploadedFormRawData.objects.filter(uploaded_form=src_uf).first()
+                    if src_data:
+                        UploadedFormRawData.objects.update_or_create(
+                            uploaded_form=dst_uf,
+                            defaults={'data': src_data.data}
+                        )
+                    copied_upload_ids.append(dst_uf.id)
+
+            if create_projects and copied_upload_ids:
+                t = threading.Thread(
+                    target=_do_copy_projects_in_thread,
+                    args=(copy.pk, copied_upload_ids, request.user.id)
+                )
+                t.daemon = True
+                t.start()
+                messages.info(request, f'Создана копия: {copy.code}. Запущено создание проектов в фоне.')
+            else:
+                messages.success(request, f'Создана копия: {copy.code}')
+
+            return redirect('ipr_detail', pk=copy.pk)
+
+        candidates = _get_copy_candidates(src)
+        return render(request, 'core/ipr_copy_select.html', {
+            'src': src,
+            'candidates': candidates,
+        })
+
+    # === ВЕТКА 3: Первый экран — выбор, что делать ===
+    return render(request, 'core/ipr_copy_choice.html', {'src': src})
 
 from datetime import datetime
 
@@ -332,16 +547,24 @@ def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
 from django.db.models import Q # Убедитесь, что это есть в импортах сверху
 
 def generate_forms_for_ipr(ipr_version):
+    print(f"[GEN] === Запуск генерации для ИПР {ipr_version.code} (pk={ipr_version.pk}) ===")
+    print(f"[GEN] status={ipr_version.status}, regenerate_forms={ipr_version.status.regenerate_forms if ipr_version.status else 'НЕТ СТАТУСА'}")
+    print(f"[GEN] year_start={ipr_version.year_start}, year_end={ipr_version.year_end}, year_disclosure={ipr_version.year_disclosure}")
+
     # Проверяем статус: нужно ли перегенерировать?
     if ipr_version.status and not ipr_version.status.regenerate_forms:
+        print("[GEN] ВЫХОД: статус запрещает перегенерацию")
         return  
 
     # 1. Создаем/обновляем активные формы
     active_forms = RegForm.objects.filter(is_active=True)
+    print(f"[GEN] Активных форм в справочнике: {active_forms.count()}")
     for reg_form in active_forms:
         form_years = parse_form_years(
             reg_form.form_year, ipr_version.year_start, ipr_version.year_end, ipr_version.year_disclosure
         )
+        print(f"[GEN]   Форма '{reg_form.name}': form_year='{reg_form.form_year}' -> годы={form_years}")
+
         for f_year in form_years:
             # Ищем существующие записи
             qs = UploadedForm.objects.filter(
@@ -808,7 +1031,8 @@ def shutdown_app(request):
 
     # 2. Проверка активных фоновых процессов в ИПР
     active_ipr = IPRVersion.objects.filter(
-        Q(is_clearing=True) | Q(is_processing_projects=True) | Q(is_reconciling=True)
+        Q(is_clearing=True) | Q(is_processing_projects=True) |
+        Q(is_reconciling=True) | Q(is_deleting=True)
     )
     
     # 3. Проверка активных процессов в формах
@@ -827,6 +1051,8 @@ def shutdown_app(request):
                 error_msg += f"- ИПР {ipr.code}: создаются/удаляются проекты\n"
             if ipr.is_clearing:
                 error_msg += f"- ИПР {ipr.code}: идет очистка данных\n"
+            if ipr.is_deleting:
+                error_msg += f"- ИПР {ipr.code}: идет удаление версии\n"                
                 
         for form in active_forms:
             error_msg += f"- Форма {form.reg_form.name} (ИПР {form.ipr_version.code}): {form.get_status_display()}\n"
@@ -1134,128 +1360,138 @@ def create_projects_for_form(request, ipr_pk, upload_id):
     messages.info(request, 'Запущено создание проектов в фоновом режиме.')
     return redirect('ipr_upload_list', pk=ipr.pk)
 
-def _do_create_projects_in_thread(ipr_pk, upload_id, user_id=None):    
-    """Внутренняя функция создания проектов (без request)."""
+def _create_projects_for_one_upload(ipr, upload):
+    """
+    Создаёт проекты/версии/связи для одной формы (upload).
+    НЕ управляет флагами is_processing_projects и НЕ отправляет уведомления —
+    это делают вызывающие функции.
+    Может бросить исключение (ValueError и др.) — обрабатывает вызывающий.
+    """
+    try:
+        raw_data = upload.rawdata.data
+    except UploadedFormRawData.DoesNotExist:
+        raise ValueError("Для этой формы не найдены сырые данные.")
+
+    header_row_index = -1
+    col_indices = {'code': -1, 'name': -1, 'stage': -1, 'year_start': -1, 'year_end': -1, 'hier': -1}
+
+    for i, row in enumerate(raw_data):
+        row_str = [str(cell).lower().strip() for cell in row]
+        if any('идентификатор' in cell for cell in row_str):
+            header_row_index = i
+            for j, cell in enumerate(row_str):
+                if 'идентификатор' in cell: col_indices['code'] = j
+                elif 'наименование' in cell and col_indices['name'] == -1: col_indices['name'] = j
+                elif 'стадия' in cell: col_indices['stage'] = j
+                elif 'год начала' in cell: col_indices['year_start'] = j
+                elif 'год окончания' in cell: col_indices['year_end'] = j
+                elif 'номер группы' in cell: col_indices['hier'] = j
+            break
+
+    if header_row_index == -1:
+        raise ValueError("Не удалось найти строку с заголовками.")
+
+    project_codes = []
+    for row in raw_data[header_row_index + 1:]:
+        if not row or len(row) <= col_indices['code']: continue
+        code = str(row[col_indices['code']]).strip()
+        if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+        if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
+        project_codes.append(code)
+
+    duplicates = set([x for x in project_codes if project_codes.count(x) > 1])
+    if duplicates:
+        raise ValueError(f"Найдены дубли проектов: {', '.join(list(duplicates)[:5])}...")
+
+    if upload.reg_form.form_type != 'no_projects' and len(project_codes) == 0:
+        raise ValueError("Форма должна содержать проекты, но их не найдено.")
+
+    existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
+    new_projects = []
+    new_project_versions = []
+    links_to_create = []
+
+    for row in raw_data[header_row_index + 1:]:
+        if not row or len(row) <= max(col_indices.values()): continue
+        code = str(row[col_indices['code']]).strip()
+        if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+        if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
+
+        if code not in existing_projects:
+            new_project = Project(tso=ipr.tso, subject_rf=ipr.subject_rf, project_code=code)
+            new_projects.append(new_project)
+            existing_projects[code] = new_project
+
+    if new_projects:
+        Project.objects.bulk_create(new_projects, ignore_conflicts=True)
+        existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
+
+    existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
+
+    for row in raw_data[header_row_index + 1:]:
+        if not row or len(row) <= max(col_indices.values()): continue
+        code = str(row[col_indices['code']]).strip()
+        if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+        if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
+
+        if code not in existing_versions:
+            project = existing_projects.get(code)
+            if project:
+                pv = ProjectVersion(project=project, ipr_version=ipr)
+                new_project_versions.append(pv)
+                existing_versions[code] = pv
+
+    if new_project_versions:
+        ProjectVersion.objects.bulk_create(new_project_versions, ignore_conflicts=True)
+        existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
+
+    for row in raw_data[header_row_index + 1:]:
+        if not row or len(row) <= max(col_indices.values()): continue
+        code = str(row[col_indices['code']]).strip()
+        if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+        if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
+
+        hier_code = str(row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
+        hierarchy_node = None
+        if hier_code:
+            hierarchy_node = HierarchyNode.objects.filter(code=hier_code, project_assign_level=2).first()
+
+        pv = existing_versions.get(code)
+        if pv:
+            links_to_create.append(ProjectFormLink(
+                project_version=pv,
+                uploaded_form=upload,
+                hierarchy_node=hierarchy_node
+            ))
+
+    if links_to_create:
+        ProjectFormLink.objects.bulk_create(links_to_create, ignore_conflicts=True)
+
+    ReconciliationResult.objects.filter(ipr_version=ipr).delete()
+    ipr.reconciliation_status = 'NOT_RUN'
+    ipr.save()
+
+def _do_create_projects_in_thread(ipr_pk, upload_id, user_id=None):
+    """Фоновая обёртка: создаёт проекты для одной формы + управляет флагами и уведомлением."""
     try:
         ipr = IPRVersion.objects.get(pk=ipr_pk)
         upload = UploadedForm.objects.get(pk=upload_id)
-        
-        try:
-            raw_data = upload.rawdata.data
-        except UploadedFormRawData.DoesNotExist:
-            raise ValueError("Для этой формы не найдены сырые данные.")
 
-        header_row_index = -1
-        col_indices = {'code': -1, 'name': -1, 'stage': -1, 'year_start': -1, 'year_end': -1, 'hier': -1}
-        
-        for i, row in enumerate(raw_data):
-            row_str = [str(cell).lower().strip() for cell in row]
-            if any('идентификатор' in cell for cell in row_str):
-                header_row_index = i
-                for j, cell in enumerate(row_str):
-                    if 'идентификатор' in cell: col_indices['code'] = j
-                    elif 'наименование' in cell and col_indices['name'] == -1: col_indices['name'] = j
-                    elif 'стадия' in cell: col_indices['stage'] = j
-                    elif 'год начала' in cell: col_indices['year_start'] = j
-                    elif 'год окончания' in cell: col_indices['year_end'] = j
-                    elif 'номер группы' in cell: col_indices['hier'] = j
-                break
-        
-        if header_row_index == -1:
-            raise ValueError("Не удалось найти строку с заголовками.")
+        _create_projects_for_one_upload(ipr, upload)
 
-        project_codes = []
-        for row in raw_data[header_row_index + 1:]:
-            if not row or len(row) <= col_indices['code']: continue
-            code = str(row[col_indices['code']]).strip()
-            if not code or code.lower() in ['нд', '', 'none', 'г']: continue
-            if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
-            project_codes.append(code)
-
-        duplicates = set([x for x in project_codes if project_codes.count(x) > 1])
-        if duplicates:
-            raise ValueError(f"Найдены дубли проектов: {', '.join(list(duplicates)[:5])}...")
-
-        if upload.reg_form.form_type != 'no_projects' and len(project_codes) == 0:
-            raise ValueError("Форма должна содержать проекты, но их не найдено.")
-
-        existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
-        new_projects = []
-        new_project_versions = []
-        links_to_create = []
-        
-        for row in raw_data[header_row_index + 1:]:
-            if not row or len(row) <= max(col_indices.values()): continue
-            code = str(row[col_indices['code']]).strip()
-            if not code or code.lower() in ['нд', '', 'none', 'г']: continue
-            if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
-
-            if code not in existing_projects:
-                new_project = Project(tso=ipr.tso, subject_rf=ipr.subject_rf, project_code=code)
-                new_projects.append(new_project)
-                existing_projects[code] = new_project
-        
-        if new_projects:
-            Project.objects.bulk_create(new_projects, ignore_conflicts=True)
-            existing_projects = {p.project_code: p for p in Project.objects.filter(tso=ipr.tso, subject_rf=ipr.subject_rf)}
-
-        existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
-        
-        for row in raw_data[header_row_index + 1:]:
-            if not row or len(row) <= max(col_indices.values()): continue
-            code = str(row[col_indices['code']]).strip()
-            if not code or code.lower() in ['нд', '', 'none', 'г']: continue
-            if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
-            
-            if code not in existing_versions:
-                project = existing_projects.get(code)
-                if project:
-                    pv = ProjectVersion(project=project, ipr_version=ipr)
-                    new_project_versions.append(pv)
-                    existing_versions[code] = pv
-        
-        if new_project_versions:
-            ProjectVersion.objects.bulk_create(new_project_versions, ignore_conflicts=True)
-            existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
-
-        for row in raw_data[header_row_index + 1:]:
-            if not row or len(row) <= max(col_indices.values()): continue
-            code = str(row[col_indices['code']]).strip()
-            if not code or code.lower() in ['нд', '', 'none', 'г']: continue
-            if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2': continue
-
-            hier_code = str(row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
-            hierarchy_node = None
-            if hier_code:
-                hierarchy_node = HierarchyNode.objects.filter(code=hier_code, project_assign_level=2).first()
-
-            pv = existing_versions.get(code)
-            if pv:
-                links_to_create.append(ProjectFormLink(
-                    project_version=pv,
-                    uploaded_form=upload,
-                    hierarchy_node=hierarchy_node
-                ))
-
-        if links_to_create:
-            ProjectFormLink.objects.bulk_create(links_to_create, ignore_conflicts=True)
-
-        ReconciliationResult.objects.filter(ipr_version=ipr).delete()
-        ipr.reconciliation_status = 'NOT_RUN'
-        
         upload.status = 'projects_created'
         upload.save()
         ipr.is_processing_projects = False
         ipr.save()
         if user_id:
-            Notification.objects.create(user_id=user_id, message=f"Проекты по форме успешно созданы (ИПР {ipr.code}).")        
+            Notification.objects.create(user_id=user_id, message=f"Проекты по форме успешно созданы (ИПР {ipr.code}).")
 
     except Exception as e:
         upload = UploadedForm.objects.get(pk=upload_id)
         upload.status = 'error'
         upload.error_log = str(e)
         upload.save()
-        
+
         ipr = IPRVersion.objects.get(pk=ipr_pk)
         ipr.is_processing_projects = False
         ipr.save()
@@ -1263,6 +1499,88 @@ def _do_create_projects_in_thread(ipr_pk, upload_id, user_id=None):
             Notification.objects.create(user_id=user_id, message=f"Ошибка создания проектов (ИПР {ipr.code}): {e}")
 
         print(f"Ошибка в фоновом создании проектов: {e}")
+    finally:
+        from django.db import connection
+        connection.close()
+
+
+def _get_copy_candidates(src_ipr):
+    """Возвращает список UploadedForm оригинала, которые можно копировать."""
+    from django.db.models.functions import Cast
+    from django.db.models import FloatField
+    loaded = UploadedForm.objects.filter(
+        ipr_version=src_ipr,
+        status__in=['success', 'projects_created']
+    ).select_related('reg_form').annotate(
+        form_num_float=Cast('reg_form__form_number', output_field=FloatField())
+    ).order_by('form_num_float', 'form_year')
+
+
+    # Актуальные ключи (reg_form_id, form_year) для новой версии
+    actual_keys = set()
+    for reg_form in RegForm.objects.filter(is_active=True):
+        form_years = parse_form_years(
+            reg_form.form_year, src_ipr.year_start, src_ipr.year_end, src_ipr.year_disclosure
+        )
+        for fy in form_years:
+            actual_keys.add((reg_form.id, fy))
+
+    candidates = []
+    for uf in loaded:
+        if (uf.reg_form_id, uf.form_year) in actual_keys:
+            # Проверяем, что есть JSON-данные (иначе копировать нечего)
+            if UploadedFormRawData.objects.filter(uploaded_form=uf).exists():
+                candidates.append(uf)
+    return candidates
+
+def _do_copy_projects_in_thread(ipr_pk, upload_ids, user_id=None):
+    """Фоновое создание проектов для скопированных форм (последовательно)."""
+    try:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_processing_projects = True
+        ipr.save()
+
+        for upload_id in upload_ids:
+            try:
+                upload = UploadedForm.objects.get(pk=upload_id)
+                upload.status = 'creating_projects'
+                upload.save()
+
+                _create_projects_for_one_upload(ipr, upload)
+
+                upload.status = 'projects_created'
+                upload.save()
+
+            except Exception as e:
+                print(f"Ошибка при создании проектов (upload_id={upload_id}): {e}")
+                try:
+                    upload = UploadedForm.objects.get(pk=upload_id)
+                    upload.status = 'error'
+                    upload.error_log = str(e)
+                    upload.save()
+                except Exception:
+                    pass
+
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_processing_projects = False
+        ipr.save()
+
+        if user_id:
+            Notification.objects.create(
+                user_id=user_id,
+                message=f"Копия ИПР {ipr.code} готова. Проекты созданы для {len(upload_ids)} форм."
+            )
+
+    except Exception as e:
+        ipr = IPRVersion.objects.get(pk=ipr_pk)
+        ipr.is_processing_projects = False
+        ipr.save()
+        if user_id:
+            Notification.objects.create(
+                user_id=user_id,
+                message=f"Ошибка создания проектов в копии ИПР {ipr.code}: {e}"
+            )
+        print(f"Ошибка в _do_copy_projects_in_thread: {e}")
     finally:
         from django.db import connection
         connection.close()
@@ -1445,6 +1763,10 @@ def reconcile_projects(request, ipr_pk):
     
     if ipr.is_reconciling:
         messages.warning(request, 'Расчет уже выполняется. Пожалуйста, подождите.')
+        return redirect('ipr_upload_list', pk=ipr.pk)
+
+    if ipr.is_deleting:
+        messages.warning(request, 'Версия ИПР сейчас удаляется. Сверка недоступна.')
         return redirect('ipr_upload_list', pk=ipr.pk)
 
     # --- ПРОВЕРКИ ПЕРЕД ЗАПУСКОМ ---

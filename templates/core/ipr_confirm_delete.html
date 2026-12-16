@@ -5,19 +5,26 @@
 
 <p>Вы собираетесь удалить версию:</p>
 
-<table style="max-width:600px;margin-bottom:20px">
+<table style="max-width:600px; margin-bottom:20px;">
     <tr><th style="width:180px">Код ИПР</th><td><strong>{{ obj.code }}</strong></td></tr>
     <tr><th>ТСО</th><td>{{ obj.tso.short_name }}</td></tr>
     <tr><th>Год раскрытия</th><td>{{ obj.year_disclosure }}</td></tr>
 </table>
 
-<p style="color:#c0392b">
-    <strong>Внимание:</strong> действие необратимо.
-</p>
+<div style="background: #f8d7da; color: #721c24; padding: 12px; border-radius: 4px; margin-bottom: 16px;">
+    <strong>Внимание!</strong> Будут удалены все связанные данные:
+    <ul style="margin-top: 8px;">
+        <li>Загруженные формы и сырые данные: <b>{{ counts.forms }}</b></li>
+        <li>Версии проектов: <b>{{ counts.projects }}</b></li>
+        <li>Результаты сверки: <b>{{ counts.reconciliations }}</b></li>
+        <li>Сама версия ИПР</li>
+    </ul>
+    <p style="margin-top: 8px;">Мастер-проекты, у которых больше не останется версий, также будут удалены.</p>
+</div>
 
 <form method="post">
     {% csrf_token %}
-    <button type="submit" class="btn btn-danger">Да, удалить</button>
+    <button type="submit" class="btn" style="background: #dc3545; border-color: #dc3545;">Да, удалить</button>
     <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
 </form>
 {% endblock %}

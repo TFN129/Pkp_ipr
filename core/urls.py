@@ -16,6 +16,7 @@ urlpatterns = [
     path('ipr/<int:pk>/copy/', views.ipr_copy, name='ipr_copy'),
     path('ipr/<int:ipr_pk>/regenerate-forms/', views.regenerate_forms, name='regenerate_forms'),
     path('profile/', views.profile_view, name='profile'),
+    path('ipr/<int:pk>/tech/', views.ipr_tech_info, name='ipr_tech_info'),    
     
     # Загрузка и интерпретация
     path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),

@@ -26,6 +26,7 @@
 
 <form method="post">
     {% csrf_token %}
+    <input type="hidden" name="mode" value="template">
     <button type="submit" class="btn">Да, создать копию</button>
     <a href="{% url 'ipr_list' %}" class="btn btn-secondary">Отмена</a>
 </form>

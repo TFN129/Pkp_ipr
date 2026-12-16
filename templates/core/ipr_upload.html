@@ -1,8 +1,10 @@
 {% extends "core/base.html" %}
+{% load ipr_tags %}
 {% load static %}
 {% block title %}Регламентные формы ИПР{% endblock %}
 {% block content %}
-<p><a href="{% url 'ipr_detail' ipr.pk %}">← Вернуться в карточку ИПР</a></p>
+
+{% ipr_tabs active='upload' obj=ipr %}
 <h1>Регламентные формы: {{ ipr.code }}</h1>
 
 {% if ipr.status and not ipr.status.regenerate_forms %}
