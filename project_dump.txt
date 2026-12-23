@@ -1,4 +1,187 @@
-﻿==================================================
+﻿
+==================================================
+PROJECT DUMP: ПКП ИПР ТСО
+Дата обновления: 23.12.2026
+==================================================
+
+--- АРХИТЕКТУРА И КЛЮЧЕВЫЕ РЕШЕНИЯ ---
+* Django 6.1.3, SQLite (WAL), сборка EXE (PyInstaller).
+* Слои: UploadedForm (метаданные) + UploadedFormRawData (JSON) -> ProjectVersion -> UnifiedProjectData (в планах).
+* Асинхронность: threading.Thread для фоновых процессов; глобальный db_write_lock = threading.Lock().
+* Авторизация: django.contrib.auth + LoginRequiredMiddleware (core/middleware.py).
+* Роли: is_staff (админ) — видит админку и «Завершить работу»; обычный пользователь — рабочие экраны.
+* Универсальная панель вкладок: inclusion_tag ipr_tabs (core/templatetags/ipr_tags.py) + партиал templates/core/_ipr_tabs.html.
+* Иерархия: 5 уровней (справочник HierarchyNode). Узлы 5-го уровня — технические, только для раздела 1.1.3.x (флаг 4).
+* Блок «Версии проектов» (project_list/export/create/edit/delete) удалён — устаревшая модель ProjectVersion.
+
+--- core/models.py (ключевые модели и поля) ---
+IPRVersion:
+    is_reconciling, is_processing_projects, is_clearing, is_deleting
+    created_by (FK User, SET_NULL)
+    reconciliation_status (NOT_RUN/OK/ERROR)
+    статусы ИПР: Status.regenerate_forms, Status.allows_project_actions
+
+UploadedForm:
+    STATUS_CHOICES = [('pending','Ожидает'), ('loading','Выполняется загрузка...'),
+                      ('success','Загружена'), ('creating_projects','Создаются проекты...'),
+                      ('projects_created','Проекты созданы'), ('deleting','Выполняется удаление...'),
+                      ('error','Ошибка')]
+    temp_file_path (CharField)
+    unique_together: ['ipr_version', 'reg_form', 'form_year']
+    constraints: UniqueConstraint для form_year IS NULL
+
+UploadedFormRawData: OneToOne(UploadedForm, related_name='rawdata'), data (JSON)
+
+Project (мастер): tso + subject_rf + project_code (unique_together)
+
+ProjectVersion: project + ipr_version (unique_together)
+    version_number (сквозной по Project: max + 1)
+    code = f"{project_code}/V{version_number:03d}"  (напр. E_744440/V001)
+    save() генерирует version_number и code для ручного создания (админка, interpret_form)
+
+ProjectFormLink: project_version + uploaded_form (unique_together), hierarchy_node (SET_NULL)
+
+ReconciliationResult: ipr_version + project + hierarchy_code (unique_together), form_statuses (JSON)
+
+Notification: user, message, created_at, is_read
+
+RegForm:
+    doc_type ('form'/'passport'), form_number, sheet_name, name, form_type
+    form_year (Char: ALL, NO, 0, -1, 0,1, ALL,-1), by_year_inside
+    hierarchy_nodes (M2M), is_main, is_active
+    allow_duplicate_projects (Boolean, default=False)  # реализовано в модели и админке, в логике пока не используется (для формы 20)
+
+HierarchyNode:
+    code, name, short_name, parent, level (1..5), sort_key (авто из code)
+    project_assign_level: 0, 1, 2, 3, 4
+        0 — суммирующий
+        1 — группировочный
+        2 — можно присвоить проект
+        3 — сумма без проектов
+        4 — группа, к 5 уровню (подниматься по форме до Г и искать дочерний 5-й узел)
+    В админке (HierarchyNodeAdminForm) диапазон поля project_assign_level: min=0, max=4.
+
+--- core/views.py (ключевые функции) ---
+# Импорт: from .models import ..., Notification
+# Глобально: db_write_lock = threading.Lock()
+
+# Нормализация
+norm_hier_name(s) — ' '.join(str(s).split())  (используется при сопоставлении имён 5-го уровня)
+
+# Авторизация, профиль, уведомления
+@login_required profile_view(request)
+api_get_notifications(request)          # GET /api/notifications/
+api_mark_notifications_read(request)    # POST /api/notifications/mark-read/
+
+# Панель вкладок: тег ipr_tabs (core/templatetags/ipr_tags.py)
+# Реестр IPR_TABS: main (ipr_detail), upload (ipr_upload_list), tech (ipr_tech_info)
+
+# Удаление версии ИПР (асинхронное, с правами и блокировкой)
+ipr_delete(request, pk) -> _do_delete_ipr_in_thread(ipr_pk, user_id, code)
+
+# Копирование версии ИПР (3 ветки по mode)
+ipr_copy(request, pk):
+    mode='template' -> ipr_confirm_copy.html -> POST: копия без форм -> ipr_edit
+    mode='copy'     -> GET: ipr_copy_select.html (выбор форм), POST: копия + выбор форм + опция «создать проекты» (фон)
+    mode=None       -> ipr_copy_choice.html (2 кнопки: copy/template)
+_get_copy_candidates(src) — загруженные формы оригинала, актуальные для новой версии
+_do_copy_projects_in_thread(ipr_pk, upload_ids, user_id) — фоновое последовательное создание проектов
+_create_projects_for_one_upload(ipr, upload) — общая логика создания проектов (используется при «Создать проекты» и при копировании)
+    Логика кодирования версий при bulk_create:
+        1. один запрос: max(version_number) по всем задействованным project_id
+        2. каждой новой ProjectVersion: version_number = prev_max + 1; code = f"{project_code}/V{n:03d}"
+        3. bulk_create (как раньше)
+    Логика иерархии при сборке links_to_create:
+        кэш: hier_by_code (все узлы), special_children (дети узлов с флагом 4, fлаг 2, по норм. имени)
+        для проекта:
+            - hier_code пустой -> None
+            - нашли узел по коду:
+                флаг 2 -> берём
+                флаг 4 -> подъём вверх до первой Г (сверка кода Г с hier_code проекта), поиск 5-го узла среди детей по нормализованному name
+                          нашли -> берём; не нашли / Г не совпала / Г не найдена -> None
+                прочие флаги (0, 1, 3) -> None
+            - не нашли узел по коду -> None
+
+# Фоновые процессы (загрузка/создание/удаление/очистка/сверка)
+upload_form_file -> _process_uploaded_file(upload_id, user_id)
+create_projects_for_form -> _do_create_projects_in_thread(ipr_pk, upload_id, user_id)
+delete_uploaded_file -> _do_delete_form_in_thread(ipr_pk, upload_id, file_name, user_id)
+clear_all_data -> _do_clear_all_in_thread(ipr_pk, user_id)
+reconcile_projects -> _do_reconcile_in_thread(ipr_pk, user_id)
+
+# Проверки активных процессов
+shutdown_app — только is_staff
+
+# Ручная актуализация форм
+check_forms_consistency(ipr_version) -> bool
+regenerate_forms(request, ipr_pk)
+
+# Матрица сверки
+project_reconciliation_matrix(request, ipr_pk) — пагинация (50/100/500/1000/all), сортировка, цвета
+export_reconcile_matrix(request, ipr_pk) — write_only
+
+# УСТАРЕВШЕЕ (не используется, оставлено как память)
+interpret_form(request, ipr_pk, upload_id) — обращается к полям ProjectVersion, которых нет в модели
+    (name, stage, year_start, year_end, hierarchy_code). Маршрут сохранён, кнопки в UI нет.
+    TODO: переделать при возврате к интерпретации.
+
+# УДАЛЕНО 23.12.2026
+project_list, project_export, project_create, project_edit, project_delete
+PROJECT_SORT_FIELDS, PROJECT_EXPORT_COLUMNS, _apply_project_filters, _apply_project_sort
+Шаблоны: project_list.html, project_form.html, project_confirm_delete.html
+Маршруты в urls.py: project_list, project_export, project_create, project_edit, project_delete
+Импорт ProjectVersionForm в views.py (сам класс в forms.py остался, не используется)
+
+--- core/urls.py (маршруты) ---
+path('accounts/', include('django.contrib.auth.urls')),  # главный urls.py
+path('profile/', profile_view, name='profile')
+path('api/notifications/', api_get_notifications, name='api_notifications')
+path('api/notifications/mark-read/', api_mark_notifications_read, name='api_notifications_mark_read')
+path('ipr/<int:pk>/tech/', ipr_tech_info, name='ipr_tech_info')
+path('ipr/<int:pk>/delete/', ipr_delete, name='ipr_delete')
+path('ipr/<int:pk>/copy/', ipr_copy, name='ipr_copy')
+# Маршрут interpret_form оставлен (устаревший, без UI-вызова)
+
+--- core/admin.py ---
+HierarchyNodeAdminForm: project_assign_level — min=0, max=4
+Прочее — без изменений.
+
+--- core/middleware.py ---
+LoginRequiredMiddleware: пропускает /accounts/, /admin/, /api/, /static/, /media/
+
+--- core/templatetags/ipr_tags.py ---
+IPR_TABS = [main (ipr_detail), upload (ipr_upload_list), tech (ipr_tech_info)]
+
+--- templates/core/base.html ---
+Без изменений.
+
+--- templates/core/_ipr_tabs.html ---
+Без изменений.
+
+--- templates/core/ipr_form.html ---
+Без изменений.
+
+--- templates/core/ipr_upload.html ---
+Без изменений. Кнопки «Интерпретировать» на форме (interpret_form) — проверить, что её нет / закомментирована.
+
+--- templates/core/ipr_tech_info.html ---
+Без изменений.
+
+--- templates/core/ipr_list.html ---
+Без изменений.
+
+--- УДАЛЁННЫЕ ШАБЛОНЫ ---
+project_list.html, project_form.html, project_confirm_delete.html
+
+--- ПЛАНЫ НА БЛИЖАЙШЕЕ БУДУЩЕЕ ---
+1. Проверка 5-го уровня на всех ветках и во всех формах (тестовый контур).
+2. Многостраничные формы (форма 20): 4 листа как 4 RegForm (sheet_name 20.1..20.4). Один файл → разбор всех листов, частичный успех, allow_duplicate_projects (дубли разрешены), отдельная проверка для формы 20, сверка по листу отдельно.
+3. Паспорта (после формы 20): один паспорт = один проект, листы паспорта = RegForm(doc_type='passport'), запрет загрузки без проекта в ИПР, статусы по листам.
+4. Единая модель данных (EMD): маппинг показателей, DataMapping, карточка проекта.
+5. Вычистка: удалить/переделать interpret_form; проверить ProjectVersionForm в forms.py; проверить ipr_upload.html на кнопку interpret_form.
+
+**** прежняя версия
+==================================================
 PROJECT DUMP: ПКП ИПР ТСО
 Дата обновления: 16.12.2026
 ==================================================

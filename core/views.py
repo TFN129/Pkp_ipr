@@ -47,8 +47,11 @@ from .models import (
 )
 
 
-from .forms import IPRVersionForm, ProjectVersionForm,  UserProfileForm
+from .forms import IPRVersionForm, UserProfileForm
 
+def norm_hier_name(s):
+    """Нормализация наименования узла иерархии: схлопывание пробелов."""
+    return ' '.join(str(s).split())
 
 # ---------- Справочники ----------
 
@@ -837,188 +840,6 @@ def regenerate_forms(request, ipr_pk):
     messages.success(request, 'Перечень форм успешно актуализирован.')
     return redirect('ipr_upload_list', pk=ipr.pk)
 
-# ---------- Версии проектов ----------
-
-PROJECT_SORT_FIELDS = {
-    'code': 'code', 'project_code': 'project__project_code',
-    'name': 'name', 'hierarchy': 'hierarchy_node__order',
-    'stage': 'stage', 'year_start': 'year_start', 'year_end': 'year_end',
-    'created': 'created_at', 'updated': 'updated_at',
-}
-
-
-def _apply_project_filters(qs, request):
-    q = request.GET.get('q', '').strip()
-    if q:
-        qs = qs.filter(
-            Q(code__icontains=q) |
-            Q(project__project_code__icontains=q) |
-            Q(name__icontains=q)
-        )
-    if request.GET.get('node'):
-        qs = qs.filter(hierarchy_node_id=request.GET['node'])
-    if request.GET.get('stage'):
-        qs = qs.filter(stage=request.GET['stage'])
-    # Фильтр «только без узла» — для поиска проблем после импорта
-    if request.GET.get('no_node') == '1':
-        qs = qs.filter(hierarchy_node__isnull=True, hierarchy_code__gt='')
-    return qs
-
-
-def _apply_project_sort(qs, request):
-    sort_key = request.GET.get('sort', 'code')
-    sort_field = PROJECT_SORT_FIELDS.get(sort_key, 'code')
-    sort_dir = request.GET.get('dir', 'asc')
-    return qs.order_by(('' if sort_dir == 'asc' else '-') + sort_field), sort_key, sort_dir
-
-
-def project_list(request, ipr_pk):
-    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
-    qs = _apply_project_filters(qs, request)
-    qs, sort_key, sort_dir = _apply_project_sort(qs, request)
-
-    ctx = {
-        'ipr': ipr,
-        'items': qs,
-        'node_options': HierarchyNode.objects.order_by('sort_key'),
-        'stage_choices': ProjectVersion.STAGE_CHOICES,
-        'filter_q': request.GET.get('q', ''),
-        'filter_node': request.GET.get('node', ''),
-        'filter_stage': request.GET.get('stage', ''),
-        'filter_no_node': request.GET.get('no_node', ''),
-        'sort_key': sort_key, 'sort_dir': sort_dir,
-    }
-    return render(request, 'core/project_list.html', ctx)
-
-
-PROJECT_EXPORT_COLUMNS = {
-    'code': ('Код версии', lambda p: p.code),
-    'project_code': ('ID проекта', lambda p: p.project.project_code),
-    'name': ('Наименование', lambda p: p.name),
-    'hierarchy_code': ('Код узла (форма)', lambda p: p.hierarchy_code or '—'),
-    'hierarchy': ('Узел иерархии (справ.)',
-                  lambda p: f"{p.hierarchy_node.code} — {p.hierarchy_node.name}"
-                            if p.hierarchy_node else '—'),
-    'hierarchy_status': ('Статус узла', lambda p: {
-        'ok': 'ОК', 'not_found': 'Не найден', 'wrong_level': 'Неверный уровень',
-        'empty': '—',
-    }.get(p.hierarchy_status, '—')),
-    'stage': ('Стадия', lambda p: p.get_stage_display() if p.stage else '—'),
-    'year_start': ('Год начала', lambda p: p.year_start or '—'),
-    'year_end': ('Год окончания', lambda p: p.year_end or '—'),
-    'created': ('Создан', lambda p: p.created_at.strftime('%d.%m.%Y %H:%M')),
-    'updated': ('Изменён', lambda p: p.updated_at.strftime('%d.%m.%Y %H:%M')),
-}
-
-
-def project_export(request, ipr_pk):
-    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    qs = ipr.project_versions.select_related('project', 'hierarchy_node')
-    qs = _apply_project_filters(qs, request)
-    qs, _, _ = _apply_project_sort(qs, request)
-
-    cols_param = request.GET.get('cols', '')
-    if cols_param:
-        cols = [c for c in cols_param.split(',') if c in PROJECT_EXPORT_COLUMNS]
-    else:
-        cols = list(PROJECT_EXPORT_COLUMNS.keys())
-
-    wb = Workbook()
-    ws = wb.active
-    ws.title = 'Проекты ИПР'
-
-    header_font = Font(bold=True)
-    header_fill = PatternFill('solid', fgColor='D9E1F2')
-    for col_idx, col_key in enumerate(cols, start=1):
-        cell = ws.cell(row=1, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][0])
-        cell.font = header_font
-        cell.fill = header_fill
-        cell.alignment = Alignment(horizontal='center', vertical='center', wrap_text=True)
-
-    for row_idx, obj in enumerate(qs, start=2):
-        for col_idx, col_key in enumerate(cols, start=1):
-            ws.cell(row=row_idx, column=col_idx, value=PROJECT_EXPORT_COLUMNS[col_key][1](obj))
-
-    for col_idx, _ in enumerate(cols, start=1):
-        ws.column_dimensions[ws.cell(row=1, column=col_idx).column_letter].width = 28
-    ws.freeze_panes = 'A2'
-    ws.row_dimensions[1].height = 30
-
-    safe_code = ipr.code.replace(' ', '_').replace(':', '_').replace('(', '').replace(')', '')
-    filename = f"projects_{safe_code}_{datetime.now().strftime('%Y%m%d_%H%M%S')}.xlsx"
-    response = HttpResponse(
-        content_type='application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-    )
-    response['Content-Disposition'] = f'attachment; filename="{filename}"'
-    wb.save(response)
-    return response
-
-
-def project_create(request, ipr_pk):
-    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    if request.method == 'POST':
-        form = ProjectVersionForm(request.POST)
-        if form.is_valid():
-            project_code = form.cleaned_data['project_code'].strip()
-            # Найти или создать мастер-проект
-            project, _ = Project.objects.get_or_create(
-                tso=ipr.tso, project_code=project_code,
-            )
-            pv = form.save(commit=False)
-            pv.project = project
-            pv.ipr_version = ipr
-            try:
-                pv.save()
-                messages.success(request, f'Создана версия проекта: {pv.code}')
-                return redirect('project_list', ipr_pk=ipr.pk)
-            except Exception as e:
-                messages.error(request, f'Ошибка сохранения: {e}')
-        else:
-            messages.error(request, 'Проверьте заполнение формы')
-    else:
-        form = ProjectVersionForm()
-    return render(request, 'core/project_form.html', {
-        'form': form, 'ipr': ipr, 'title': 'Новый проект', 'is_edit': False,
-    })
-
-
-def project_edit(request, ipr_pk, pk):
-    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
-    if request.method == 'POST':
-        form = ProjectVersionForm(request.POST, instance=obj)
-        if form.is_valid():
-            new_code = form.cleaned_data['project_code'].strip()
-            # Если код изменился — ищем/создаём другой мастер-проект
-            if new_code != obj.project.project_code:
-                project, _ = Project.objects.get_or_create(
-                    tso=ipr.tso, project_code=new_code,
-                )
-                obj.project = project
-            obj = form.save(commit=False)
-            obj.save()
-            messages.success(request, f'Проект сохранён: {obj.code}')
-            return redirect('project_list', ipr_pk=ipr.pk)
-    else:
-        form = ProjectVersionForm(instance=obj)
-    return render(request, 'core/project_form.html', {
-        'form': form, 'ipr': ipr, 'obj': obj,
-        'title': f'Редактирование: {obj.code}', 'is_edit': True,
-    })
-
-
-def project_delete(request, ipr_pk, pk):
-    ipr = get_object_or_404(IPRVersion, pk=ipr_pk)
-    obj = get_object_or_404(ProjectVersion, pk=pk, ipr_version=ipr)
-    if request.method == 'POST':
-        code = obj.code
-        obj.delete()
-        messages.success(request, f'Проект удалён: {code}')
-        return redirect('project_list', ipr_pk=ipr.pk)
-    return render(request, 'core/project_confirm_delete.html', {'ipr': ipr, 'obj': obj})
-
-
 from django.db import connections
 
 def shutdown_app(request):
@@ -1442,10 +1263,33 @@ def _create_projects_for_one_upload(ipr, upload):
                 existing_versions[code] = pv
 
     if new_project_versions:
+        project_ids = [pv.project_id for pv in new_project_versions]
+        max_numbers = {
+            row['project_id']: (row['m'] or 0)
+            for row in ProjectVersion.objects
+                .filter(project_id__in=project_ids)
+                .values('project_id')
+                .annotate(m=Max('version_number'))
+        }
+
+        for pv in new_project_versions:
+            prev_max = max_numbers.get(pv.project_id, 0)
+            pv.version_number = prev_max + 1
+            pv.code = f"{pv.project.project_code}/V{pv.version_number:03d}"
+            max_numbers[pv.project_id] = pv.version_number
+
         ProjectVersion.objects.bulk_create(new_project_versions, ignore_conflicts=True)
         existing_versions = {pv.project.project_code: pv for pv in ProjectVersion.objects.filter(ipr_version=ipr).select_related('project')}
 
-    for row in raw_data[header_row_index + 1:]:
+    # --- Кэш узлов иерархии ---
+    hier_by_code = {n.code: n for n in HierarchyNode.objects.all()}
+    special_children = {}  # {parent_id: {нормализованное_имя: узел}}
+    special_ids = [n.id for n in hier_by_code.values() if n.project_assign_level == 4]
+    if special_ids:
+        for child in HierarchyNode.objects.filter(parent_id__in=special_ids, project_assign_level=2):
+            special_children.setdefault(child.parent_id, {})[norm_hier_name(child.name)] = child
+
+    for i, row in enumerate(raw_data[header_row_index + 1:], start=header_row_index + 1):
         if not row or len(row) <= max(col_indices.values()): continue
         code = str(row[col_indices['code']]).strip()
         if not code or code.lower() in ['нд', '', 'none', 'г']: continue
@@ -1454,7 +1298,29 @@ def _create_projects_for_one_upload(ipr, upload):
         hier_code = str(row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
         hierarchy_node = None
         if hier_code:
-            hierarchy_node = HierarchyNode.objects.filter(code=hier_code, project_assign_level=2).first()
+            node = hier_by_code.get(hier_code)
+            if node:
+                if node.project_assign_level == 2:
+                    hierarchy_node = node
+                elif node.project_assign_level == 4:
+                    # Ищем ближайшую Г сверху
+                    g_name = None
+                    for j in range(i - 1, header_row_index, -1):
+                        g_row = raw_data[j]
+                        if not g_row or len(g_row) <= max(col_indices['code'], col_indices['hier']):
+                            continue
+                        g_code = str(g_row[col_indices['code']]).strip()
+                        if g_code.upper() == 'Г':
+                            g_hier = str(g_row[col_indices['hier']]).strip() if col_indices['hier'] != -1 else ''
+                            if g_hier == hier_code:
+                                g_name = str(g_row[col_indices['name']]).strip() if col_indices['name'] != -1 else ''
+                            break
+                    if g_name is not None:
+                        children = special_children.get(node.id, {})
+                        found = children.get(norm_hier_name(g_name))
+                        if found:
+                            hierarchy_node = found
+                # Флаги 0, 1, 3 → остаётся None
 
         pv = existing_versions.get(code)
         if pv:

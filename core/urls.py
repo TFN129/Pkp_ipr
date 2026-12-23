@@ -21,7 +21,10 @@ urlpatterns = [
     # Загрузка и интерпретация
     path('ipr/<int:pk>/upload/', views.ipr_upload_list, name='ipr_upload_list'),
     path('ipr/<int:pk>/upload/export/', views.ipr_upload_export, name='ipr_upload_export'),
+    # ⚠️ interpret_form: устаревшая логика (поля name/stage/year_start/year_end/hierarchy_code отсутствуют в модели).
+    # Оставлено как память. Кнопку вызова из шаблона убрать (см. шаг 4).
     path('ipr/<int:ipr_pk>/interpret/<int:upload_id>/', views.interpret_form, name='interpret_form'),
+
     path('ipr/<int:ipr_pk>/reconcile/', views.reconcile_projects, name='reconcile_projects'),    
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/create-projects/', views.create_projects_for_form, name='create_projects_for_form'),
     path('ipr/<int:ipr_pk>/upload/<int:upload_id>/delete/', views.delete_uploaded_file, name='delete_uploaded_file'),
@@ -31,14 +34,7 @@ urlpatterns = [
     # Вкладка для проверки форм
     path('ipr/<int:ipr_pk>/reconcile/matrix/', views.project_reconciliation_matrix, name='project_reconciliation_matrix'),
     path('ipr/<int:ipr_pk>/reconcile/export/', views.export_reconcile_matrix, name='export_reconcile_matrix'),   
-    
-    # Версии проектов
-    path('ipr/<int:ipr_pk>/projects/', views.project_list, name='project_list'),
-    path('ipr/<int:ipr_pk>/projects/export/', views.project_export, name='project_export'),
-    path('ipr/<int:ipr_pk>/projects/new/', views.project_create, name='project_create'),
-    path('ipr/<int:ipr_pk>/projects/<int:pk>/edit/', views.project_edit, name='project_edit'),
-    path('ipr/<int:ipr_pk>/projects/<int:pk>/delete/', views.project_delete, name='project_delete'),
-    
+   
     # Служебные
     path('shutdown/', views.shutdown_app, name='shutdown_app'),
 

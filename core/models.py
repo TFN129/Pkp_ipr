@@ -158,8 +158,10 @@ class HierarchyNode(models.Model):
     project_assign_level = models.IntegerField(
         default=0,
         verbose_name="Уровень присвоения проектов",
-        help_text="0 — суммирующий, 1 — группировочный, 2 — можно присвоить проект, 3 — сумма без проектов",
+        help_text="0 — суммирующий, 1 — группировочный, 2 — можно присвоить проект, 3 — сумма без проектов, "
+                  "4 — группа, к 5 уровню (подниматься по форме до Г и искать дочерний 5-й узел)",
     )
+
     sort_key = models.CharField(
         max_length=100, blank=True, default='', editable=False,
         verbose_name="Ключ сортировки",
@@ -328,6 +330,10 @@ class ProjectVersion(models.Model):
         ordering = ['project__project_code', '-version_number']
         unique_together = ['project', 'ipr_version']
 
+    @staticmethod
+    def make_code(project_code, version_number):
+        return f"{project_code}/V{version_number:03d}"
+
     def save(self, *args, **kwargs):
         # Автонумерация версии
         if not self.version_number:
@@ -337,7 +343,7 @@ class ProjectVersion(models.Model):
             self.version_number = max_v + 1
 
         # Код версии
-        self.code = f"{self.project.project_code}/V{self.version_number:03d}"
+        self.code = ProjectVersion.make_code(self.project.project_code, self.version_number)
         super().save(*args, **kwargs)
 
     def __str__(self):

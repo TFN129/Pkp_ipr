@@ -79,7 +79,7 @@ class HierarchyNodeAdminForm(forms.ModelForm):
             'name': forms.Textarea(attrs={'rows': 3, 'cols': 100}),
             'short_name': forms.TextInput(attrs={'size': 70}),
             'level': forms.NumberInput(attrs={'min': 1, 'max': 5, 'style': 'width: 80px;'}),
-            'project_assign_level': forms.NumberInput(attrs={'min': 0, 'max': 3, 'style': 'width: 80px;'}),
+            'project_assign_level': forms.NumberInput(attrs={'min': 0, 'max': 4, 'style': 'width: 80px;'}),
         }
 
 
