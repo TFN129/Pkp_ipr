@@ -115,6 +115,12 @@ class RegForm(models.Model):
 
     is_active = models.BooleanField(default=True, verbose_name="Активная")
 
+    allow_duplicate_projects = models.BooleanField(
+        default=False,
+        verbose_name="Допускает дубли проектов",
+        help_text="Если стоит галочка, на листе допускаются повторяющиеся коды проектов. Используется для многостраничных форм (например, форма 20)."
+    )
+
     # НОВОЕ ПОЛЕ:
     is_main = models.BooleanField(
             default=False, 
@@ -138,6 +144,11 @@ class RegForm(models.Model):
 class HierarchyNode(models.Model):
     code = models.CharField(max_length=20, unique=True, verbose_name="Номер группы")
     name = models.CharField(max_length=500, verbose_name="Наименование")
+    short_name = models.CharField(
+        max_length=150, blank=True,
+        verbose_name="Короткое наименование",
+        help_text="Для отображения в интерфейсе и списках. Полное наименование хранится в поле name."
+    )
     parent = models.ForeignKey(
         'self', on_delete=models.CASCADE,
         null=True, blank=True, related_name='children',
@@ -149,12 +160,23 @@ class HierarchyNode(models.Model):
         verbose_name="Уровень присвоения проектов",
         help_text="0 — суммирующий, 1 — группировочный, 2 — можно присвоить проект, 3 — сумма без проектов",
     )
-    order = models.IntegerField(default=0, verbose_name="Порядок сортировки")
+    sort_key = models.CharField(
+        max_length=100, blank=True, default='', editable=False,
+        verbose_name="Ключ сортировки",
+        help_text="Автозаполняется из кода. Используется для математической сортировки."
+    )
+
 
     class Meta:
         verbose_name = "Узел иерархии ИПР"
         verbose_name_plural = "Иерархия ИПР"
-        ordering = ['order', 'code']
+        ordering = ['sort_key']
+
+    def save(self, *args, **kwargs):
+        # Автозаполнение sort_key из code: 1.1.3.1 -> 0001.0001.0003.0001
+        if self.code:
+            self.sort_key = '.'.join(p.zfill(4) for p in self.code.split('.'))
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.code} — {self.name[:80]}"

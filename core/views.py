@@ -881,7 +881,7 @@ def project_list(request, ipr_pk):
     ctx = {
         'ipr': ipr,
         'items': qs,
-        'node_options': HierarchyNode.objects.order_by('order', 'code'),
+        'node_options': HierarchyNode.objects.order_by('sort_key'),
         'stage_choices': ProjectVersion.STAGE_CHOICES,
         'filter_q': request.GET.get('q', ''),
         'filter_node': request.GET.get('node', ''),
