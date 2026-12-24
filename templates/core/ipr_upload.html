@@ -141,9 +141,10 @@
         {% for form in forms %}
         <tr style="{% if form.is_excluded %}background-color: #f8d7da; color: #721c24;{% endif %}">
             <td data-col="form" style="padding: 8px; border: 1px solid #dee2e6;">
-                {{ form.reg_form.name }}
+                {{ form.reg_form.sheet_name|default:form.reg_form.form_number }}
                 {% if form.reg_form.is_main %}<span style="background: #198754; color: white; padding: 2px 6px; border-radius: 4px; font-size: 11px; margin-left: 5px;">Основная</span>{% endif %}
             </td>
+          
             <td data-col="year" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.form_year|default:"-" }}</td>
             <td data-col="type" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.reg_form.get_form_type_display }}</td>
             <td data-col="projects" style="padding: 8px; border: 1px solid #dee2e6;">{{ form.progress_total|default:"0" }}</td>

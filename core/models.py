@@ -65,6 +65,7 @@ class RegForm(models.Model):
     FORM_TYPE_CHOICES = [
         ('all_projects', 'С проектами (содержит все проекты)'),
         ('branch_projects', 'С проектами (ограничена веткой иерархии)'),
+        ('partial', 'Содержит проекты (отдельные проекты)'),
         ('no_projects', 'Без проектов (модель данных ИПР)'),
     ]
     
@@ -96,7 +97,7 @@ class RegForm(models.Model):
     
     # ИЗМЕНЕНО: max_length=10 для поддержки форм 11.1, 11.2 и т.д.
     form_number = models.CharField(max_length=10, blank=True, verbose_name="Номер формы")
-    sheet_name = models.CharField(max_length=50, blank=True, verbose_name="Название листа (для паспорта)")
+    sheet_name = models.CharField(max_length=50, blank=True, verbose_name="Лист")
     name = models.CharField(max_length=250, verbose_name="Название")
     
     # ИЗМЕНЕНО: переименовано и добавлены новые варианты
@@ -120,7 +121,6 @@ class RegForm(models.Model):
         verbose_name="Допускает дубли проектов",
         help_text="Если стоит галочка, на листе допускаются повторяющиеся коды проектов. Используется для многостраничных форм (например, форма 20)."
     )
-
     # НОВОЕ ПОЛЕ:
     is_main = models.BooleanField(
             default=False, 
@@ -128,8 +128,36 @@ class RegForm(models.Model):
             help_text="Только одна форма может быть основной (сейчас это Форма 2). Без неё интерпретация невозможна."
         )
 
+    is_multisheet = models.BooleanField(
+        default=False,
+        verbose_name="Многостраничная форма",
+        help_text="Если стоит галочка, при загрузке файла система обрабатывает все листы группы form_number."
+    )
+
+    is_sheet_main = models.BooleanField(
+        default=False,
+        verbose_name="Основной лист для сверки",
+        help_text="Используется в отдельной сверке многостраничной формы (например, 20.3)."
+    )
+
+    RECONCILIATION_CHECK_CHOICES = [
+        ('main', 'Основная сверка проектов'),
+        ('form20', 'Сверка формы 20'),
+        ('none', 'Не участвует в сверках'),
+    ]
+
+    reconciliation_check = models.CharField(
+        max_length=20,
+        choices=RECONCILIATION_CHECK_CHOICES,
+        default='main',
+        verbose_name="Участие в сверках",
+        help_text="Какая сверка обрабатывает эту форму."
+    )
+
     class Meta:
         verbose_name = "Регламентная форма"
+
+
         verbose_name_plural = "Регламентные формы"
         ordering = ['doc_type', 'form_number', 'sheet_name']
 
@@ -397,11 +425,10 @@ class UploadedForm(models.Model):
     ipr_version = models.ForeignKey(IPRVersion, on_delete=models.CASCADE, related_name='uploaded_forms', verbose_name="Версия ИПР")
     reg_form = models.ForeignKey(RegForm, on_delete=models.PROTECT, verbose_name="Тип формы")
 
-    # ИЗМЕНЕНО: переименовано из disclosure_year
     form_year = models.IntegerField(null=True, blank=True, verbose_name="Год формы")
 
     file_name = models.CharField(max_length=255, blank=True, verbose_name="Имя файла")
-    
+
     STATUS_CHOICES = [
         ('pending', 'Ожидает'),
         ('loading', 'Выполняется загрузка...'),
@@ -409,9 +436,9 @@ class UploadedForm(models.Model):
         ('creating_projects', 'Создаются проекты...'),
         ('projects_created', 'Проекты созданы'),
         ('deleting', 'Выполняется удаление...'),
-        ('error', 'Ошибка')
-    ] 
-  
+        ('error', 'Ошибка'),
+    ]
+
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default='pending', verbose_name="Статус")
     error_log = models.TextField(blank=True, verbose_name="Лог ошибок")
     uploaded_at = models.DateTimeField(auto_now_add=True)
@@ -420,9 +447,8 @@ class UploadedForm(models.Model):
     progress_total = models.IntegerField(default=0, verbose_name="Всего проектов")
     raw_row_count = models.IntegerField(default=0, verbose_name="Всего строк в файле")
 
-    # НОВОЕ ПОЛЕ: флаг исключения из настроек
     is_excluded = models.BooleanField(
-        default=False, 
+        default=False,
         verbose_name="Исключена из настроек",
         help_text="Ставится автоматически, если форма загружена, но в справочнике стала неактивной"
     )
@@ -438,8 +464,6 @@ class UploadedForm(models.Model):
         verbose_name = "Загруженная форма"
         verbose_name_plural = "Загруженные формы"
         unique_together = ['ipr_version', 'reg_form', 'form_year']
-        
-        # НОВОЕ: Защита от дублей для форм без года (NULL)
         constraints = [
             models.UniqueConstraint(
                 fields=['ipr_version', 'reg_form'],
@@ -447,17 +471,6 @@ class UploadedForm(models.Model):
                 name='unique_form_without_year'
             )
         ]
-
-# <-- НОВОЕ: Поля для прогресс-бара
-    progress_current = models.IntegerField(default=0, verbose_name="Обработано строк")
-    progress_total = models.IntegerField(default=0, verbose_name="Всего проектов")
-    
-    # НОВОЕ ПОЛЕ:
-    raw_row_count = models.IntegerField(default=0, verbose_name="Всего строк в файле")    
-    class Meta:
-        verbose_name = "Загруженная форма"
-        verbose_name_plural = "Загруженные формы"
-        unique_together = ['ipr_version', 'reg_form', 'form_year']
 
 class UploadedFormRawData(models.Model):
     """Тяжелые сырые данные (JSON) вынесены в отдельную таблицу."""

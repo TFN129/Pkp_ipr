@@ -669,19 +669,8 @@ def parse_form_years(form_year_str, year_start, year_end, year_disclosure):
                 
     return sorted(list(years))
 
-
 UPLOAD_EXPORT_COLUMNS = {
-    'form': ('Форма', lambda v: v.reg_form.name),
-    'year': ('Год формы', lambda v: v.form_year or '-'),
-    'type': ('Тип', lambda v: v.reg_form.get_form_type_display()),
-    'projects': ('Проектов', lambda v: v.progress_total or 0),
-    'rows': ('Строк', lambda v: v.raw_row_count or 0),
-    'status': ('Статус', lambda v: v.get_status_display()),
-    'excluded': ('Исключена', lambda v: 'Да' if v.is_excluded else 'Нет'),
-}
-
-UPLOAD_EXPORT_COLUMNS = {
-    'form': ('Форма', lambda v: v.reg_form.name),
+    'form': ('Форма', lambda v: v.reg_form.sheet_name or v.reg_form.form_number),
     'year': ('Год формы', lambda v: v.form_year or '-'),
     'type': ('Тип', lambda v: v.reg_form.get_form_type_display()),
     'projects': ('Проектов', lambda v: v.progress_total or 0),
@@ -912,7 +901,45 @@ def upload_form_file(request, ipr_pk, form_id, year):
             temp_file.write(chunk)
         temp_file.close()
         
-        # 2. Создаем или обновляем запись формы со статусом "loading"
+        # === Многостраничная форма ===
+        if form.is_multisheet:
+            group_forms = list(RegForm.objects.filter(
+                form_number=form.form_number, is_multisheet=True
+            ))
+            upload_ids = []
+            with db_write_lock:
+                for rf in group_forms:
+                    uf, _ = UploadedForm.objects.update_or_create(
+                        ipr_version=ipr,
+                        reg_form=rf,
+                        form_year=None,
+                        defaults={
+                            'file_name': file.name,
+                            'status': 'loading',
+                            'error_log': '',
+                            'progress_total': 0,
+                            'raw_row_count': 0,
+                            'is_excluded': False,
+                            'temp_file_path': temp_file.name,
+                        }
+                    )
+                    upload_ids.append(uf.pk)
+            
+            t = threading.Thread(
+                target=_process_multisheet_file,
+                args=(temp_file.name, upload_ids, request.user.id)
+            )
+            t.daemon = True
+            t.start()
+            
+            messages.info(
+                request,
+                f'Файл "{file.name}" (форма {form.form_number}) загружен. '
+                f'Идёт обработка {len(upload_ids)} листов в фоновом режиме...'
+            )
+            return redirect('ipr_upload_list', pk=ipr_pk)
+        
+        # === Обычная форма (как раньше) ===
         with db_write_lock:
             form_obj, _ = UploadedForm.objects.update_or_create(
                 ipr_version=ipr, 
@@ -935,7 +962,7 @@ def upload_form_file(request, ipr_pk, form_id, year):
         t.start()
         
         messages.info(request, f'Файл "{file.name}" загружен. Идет обработка в фоновом режиме...')
-    
+
     return redirect('ipr_upload_list', pk=ipr_pk)
 
 def _process_uploaded_file(upload_id, user_id=None):
@@ -992,8 +1019,8 @@ def _process_uploaded_file(upload_id, user_id=None):
         if not found_form_name: raise ValueError(f"Не найдено название формы '{form.name}'.")
         if not found_form_year: raise ValueError(f"Не найден год формы 'на {upload.form_year} год'.")
         
-        # Считываем проекты
-        projects_count = 0
+        # Считываем проекты (уникальные коды)
+        unique_codes = set()
         header_idx = -1
         code_col = -1
         name_col = -1
@@ -1015,7 +1042,8 @@ def _process_uploaded_file(upload_id, user_id=None):
                 if not code or code.lower() in ['нд', '', 'none', 'г']: continue
                 if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3': continue
                 if code.isdigit() and name.isdigit(): continue
-                projects_count += 1
+                unique_codes.add(code)
+        projects_count = len(unique_codes)
 
         # Сохраняем результаты (под блокировкой)
         with db_write_lock:
@@ -1052,6 +1080,177 @@ def _process_uploaded_file(upload_id, user_id=None):
         from django.db import connection
         connection.close()
 
+def _process_multisheet_file(temp_path, upload_ids, user_id=None):
+    """
+    Фоновая обработка многостраничной формы:
+    один файл → несколько листов → несколько UploadedForm.
+    Каждый лист обрабатывается независимо (частичный успех допускается).
+    """
+    import re
+    
+    results = []  # [(sheet_name, ok, error_text), ...]
+    
+    def clean_text(text):
+        text = str(text).lower()
+        text = re.sub(r'[«»"\'()]', '', text)
+        text = re.sub(r'\s+', ' ', text)
+        return text.strip()
+    
+    try:
+        wb = openpyxl.load_workbook(temp_path, data_only=True)
+    except Exception as e:
+        for upload_id in upload_ids:
+            try:
+                with db_write_lock:
+                    uf = UploadedForm.objects.get(pk=upload_id)
+                    uf.status = 'error'
+                    uf.error_log = f'Не удалось открыть файл: {e}'
+                    uf.temp_file_path = ''
+                    uf.save()
+            except Exception:
+                pass
+        if user_id:
+            Notification.objects.create(user_id=user_id,
+                message=f"Ошибка загрузки многостраничной формы: {e}")
+        if temp_path and os.path.exists(temp_path):
+            try: os.remove(temp_path)
+            except Exception: pass
+        from django.db import connection
+        connection.close()
+        return
+    
+    try:
+        for upload_id in upload_ids:
+            try:
+                upload = UploadedForm.objects.get(pk=upload_id)
+                reg_form = upload.reg_form
+                ipr = upload.ipr_version
+                sheet_name = reg_form.sheet_name
+                
+                if sheet_name not in wb.sheetnames:
+                    with db_write_lock:
+                        upload.status = 'error'
+                        upload.error_log = f'Лист «{sheet_name}» не найден в файле.'
+                        upload.temp_file_path = ''
+                        upload.save()
+                    results.append((sheet_name, False, 'лист не найден'))
+                    continue
+                
+                sheet = wb[sheet_name]
+                raw_data = []
+                for row in sheet.iter_rows(values_only=True):
+                    clean_row = [str(c) if c is not None else "" for c in row]
+                    raw_data.append(clean_row)
+                
+                # Валидация — по тем же правилам, что обычная форма
+                expected_tso = clean_text(ipr.tso.full_name)
+                expected_form_name = clean_text(reg_form.name)
+                found_tso = False
+                found_year_disclosure = False
+                found_form_name = False
+                
+                header_text = ""
+                for check_row in raw_data[:30]:
+                    row_text = " ".join([str(c) for c in check_row if c])
+                    header_text += clean_text(row_text) + " "
+                
+                if "инвестиционная программа" in header_text and expected_tso in header_text:
+                    found_tso = True
+                match_disclosure = re.search(r'год\s+раскрытия\s+информации[:\s]*(\d{4})', header_text)
+                if match_disclosure and match_disclosure.group(1) == str(ipr.year_disclosure):
+                    found_year_disclosure = True
+                if expected_form_name.split('.')[0].strip() in header_text:
+                    found_form_name = True
+                
+                if not found_tso:
+                    raise ValueError("Название организации не совпадает с карточкой ИПР.")
+                if not found_year_disclosure:
+                    raise ValueError(f"Не найден или не совпадает 'Год раскрытия информации: {ipr.year_disclosure}'.")
+                if not found_form_name:
+                    raise ValueError(f"Не найдено название формы '{reg_form.name}'.")
+                
+                # Подсчёт уникальных проектов
+                header_idx = -1
+                code_col = -1
+                name_col = -1
+                for i, row in enumerate(raw_data):
+                    row_str = [str(c).lower().strip() for c in row]
+                    if any('идентификатор' in c for c in row_str):
+                        header_idx = i
+                        for j, c in enumerate(row_str):
+                            if 'идентификатор' in c: code_col = j
+                            if 'наименование' in c and name_col == -1: name_col = j
+                        break
+                
+                unique_codes = set()
+                if header_idx != -1 and code_col != -1:
+                    for row in raw_data[header_idx + 1:]:
+                        if not row or len(row) <= code_col: continue
+                        code = str(row[code_col]).strip()
+                        name = str(row[name_col]).strip() if name_col != -1 else ""
+                        if not code or code.lower() in ['нд', '', 'none', 'г']: continue
+                        if len(row) >= 3 and str(row[0]).strip() == '1' and str(row[1]).strip() == '2' and str(row[2]).strip() == '3': continue
+                        if code.isdigit() and name.isdigit(): continue
+                        unique_codes.add(code)
+                projects_count = len(unique_codes)
+                
+                with db_write_lock:
+                    upload.status = 'success'
+                    upload.progress_total = projects_count
+                    upload.raw_row_count = len(raw_data)
+                    upload.temp_file_path = ''
+                    upload.save()
+                    UploadedFormRawData.objects.update_or_create(
+                        uploaded_form=upload,
+                        defaults={'data': raw_data}
+                    )
+                results.append((sheet_name, True, None))
+            
+            except Exception as e:
+                try:
+                    with db_write_lock:
+                        upload = UploadedForm.objects.get(pk=upload_id)
+                        upload.status = 'error'
+                        upload.error_log = str(e)
+                        upload.temp_file_path = ''
+                        upload.save()
+                    results.append((upload.reg_form.sheet_name, False, str(e)))
+                except Exception:
+                    results.append(('?', False, str(e)))
+    
+    except Exception as e:
+        # Внешняя ошибка — помечаем все «loading» как error
+        for upload_id in upload_ids:
+            try:
+                with db_write_lock:
+                    uf = UploadedForm.objects.get(pk=upload_id)
+                    if uf.status == 'loading':
+                        uf.status = 'error'
+                        uf.error_log = f'Неожиданная ошибка: {e}'
+                        uf.temp_file_path = ''
+                        uf.save()
+            except Exception:
+                pass
+    
+    finally:
+        if temp_path and os.path.exists(temp_path):
+            try: os.remove(temp_path)
+            except Exception: pass
+        
+        if user_id:
+            ok_count = sum(1 for _, ok, _ in results if ok)
+            total = len(results)
+            errors = [(name, err) for name, ok, err in results if not ok]
+            if not errors:
+                Notification.objects.create(user_id=user_id,
+                    message=f"Форма загружена: {ok_count} из {total} листов.")
+            else:
+                error_parts = '; '.join(f'{name}: {err}' for name, err in errors)
+                Notification.objects.create(user_id=user_id,
+                    message=f"Форма загружена: {ok_count} из {total} листов. Ошибки: {error_parts}")
+        
+        from django.db import connection
+        connection.close()
 
 def interpret_form(request, ipr_pk, upload_id):
     """Интерпретирует конкретный загруженный файл."""

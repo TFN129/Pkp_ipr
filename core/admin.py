@@ -33,17 +33,19 @@ class StatusAdmin(ExportToExcelMixin, admin.ModelAdmin):
     list_filter = ('entity_type', 'allows_project_actions')
     list_editable = ('regenerate_forms', 'allows_project_actions')
 
-
 @admin.register(RegForm)
 class RegFormAdmin(ExportToExcelMixin, admin.ModelAdmin):
     list_display = (
         'doc_type', 'form_number_sorted', 'sheet_name', 'name',
         'form_type', 'form_year', 'by_year_inside',
         'is_active', 'is_main', 'allow_duplicate_projects',
+        'is_multisheet', 'is_sheet_main', 'reconciliation_check',
         'get_hierarchy_codes',
     )
     list_filter = ('doc_type', 'form_type', 'is_active', 'is_main',
-                   'form_year', 'allow_duplicate_projects')
+                   'form_year', 'allow_duplicate_projects',
+                   'is_multisheet', 'is_sheet_main', 'reconciliation_check')
+
     search_fields = ('name', 'form_number', 'sheet_name')
     filter_horizontal = ('hierarchy_nodes',)
     export_filename_prefix = "Настройки_форм"
@@ -55,7 +57,7 @@ class RegFormAdmin(ExportToExcelMixin, admin.ModelAdmin):
                 When(form_number='', then=Value(None)),
                 default=Cast('form_number', output_field=FloatField()),
             )
-        ).order_by(F('form_num_val').asc(nulls_last=True))
+        ).order_by(F('form_num_val').asc(nulls_last=True), 'sheet_name')
 
     def form_number_sorted(self, obj):
         return obj.form_number
